@@ -9,10 +9,19 @@ alter table public.keyword_batch_items
 -- 2) Pin image storage: only real image types, at most 15 MB each.
 --    The app always saves JPEG (or PNG); this stops anyone from putting
 --    HTML, SVG or program files in the bucket through the storage API.
-update storage.buckets
-   set file_size_limit = 15728640,
-       allowed_mime_types = array['image/jpeg', 'image/png', 'image/webp']
- where id = 'pin-images';
+--    (Skipped on a plain Postgres without Supabase Storage, e.g. CI.)
+do $$
+begin
+  if exists (select 1 from information_schema.columns
+              where table_schema = 'storage' and table_name = 'buckets' and column_name = 'allowed_mime_types')
+     and exists (select 1 from information_schema.columns
+              where table_schema = 'storage' and table_name = 'buckets' and column_name = 'file_size_limit') then
+    execute $q$update storage.buckets
+                 set file_size_limit = 15728640,
+                     allowed_mime_types = array['image/jpeg', 'image/png', 'image/webp']
+               where id = 'pin-images'$q$;
+  end if;
+end $$;
 
 -- 3) Fixed search_path on trigger/helper functions (Supabase security advisor).
 do $$
