@@ -193,3 +193,51 @@ export type BrandAnalysis = z.infer<typeof BrandAnalysisSchema>;
 export function brandUserPrompt(page: string): string {
   return `Website content:\n${page.slice(0, 4000)}`;
 }
+
+/** "Fix all issues": rewrites only what the Pin score flagged, keeping the pin's topic, language and facts. */
+export const FixCopySchema = z.object({
+  title: z.string().min(1).max(LIMITS.title),
+  description: z.string().min(1).max(LIMITS.description),
+  tags: z.array(z.string().min(1).max(60)).min(3).max(LIMITS.tags),
+  alt_text: z.string().min(1).max(LIMITS.alt_text),
+});
+export type FixCopy = z.infer<typeof FixCopySchema>;
+
+export interface FixCopyInput {
+  idea: string;
+  language?: string;
+  brand: GenerateRequest["brand"];
+  current: FixCopy;
+  /** What the image shows (vision check or image prompt), so alt text and copy stay true to it. */
+  imageSays?: string;
+  issues: string[];
+  trendKeywords?: string[];
+}
+
+export const FIX_COPY_SYSTEM = `You are a Pinterest SEO editor fixing one existing pin. You get the pin's current title, description, tags and alt text plus a list of problems found by an automatic check.
+Fix every listed problem and change nothing else that is fine. Keep the same topic, language, facts and promise; never invent products, prices, places, claims or numbers.
+Title: "Headline: supporting hook", 40-80 characters, the primary keyword word for word inside the first 40 characters, normal headline capitalisation, no ALL CAPS, no clickbait, no "!!".
+Description: 2-4 natural sentences, 150-450 characters, primary keyword in the first sentence, 2-3 related search phrases woven in (never a keyword list), no word used 4+ times, no hashtags, ends with a full sentence that names what the reader saves. No generic filler (${GENERIC_PHRASES.slice(0, 10).join(", ")}) and no clichés.
+Tags: 5-${LIMITS.tags} lowercase search phrases of 1-4 words, no # sign, no duplicates, primary keyword first, each one related to the title or description.
+Alt text: 1-2 plain sentences (80-250 characters) describing what the image shows (subject, setting, colours), primary keyword once, not starting with "image of", not a copy of the title, no marketing words.
+Never use the brand's banned words. Write in the pin's language.`;
+
+export function fixCopyUserPrompt(i: FixCopyInput): string {
+  const b = i.brand;
+  return [
+    `Pin idea / main keyword: ${i.idea}`,
+    i.language && !/^english$/i.test(i.language) ? `Language: ${i.language}` : "",
+    b.audience && `Audience: ${b.audience}`,
+    b.voice && `Voice: ${b.voice}`,
+    b.focus_keywords.length && `Brand focus keywords (use one only if it fits): ${b.focus_keywords.join(", ")}`,
+    b.banned_words.length && `Banned words: ${b.banned_words.join(", ")}`,
+    i.trendKeywords?.length ? `Rising searches (use only if true for this pin): ${i.trendKeywords.slice(0, 8).join(", ")}` : "",
+    i.imageSays && `The image shows: ${i.imageSays.slice(0, 400)}`,
+    keywordBrief(buildKeywordPlan({ idea: i.idea, trendKeywords: i.trendKeywords, focusKeywords: b.focus_keywords }), { language: i.language }),
+    `Current pin:\n${JSON.stringify(i.current, null, 1)}`,
+    `Problems to fix:\n${i.issues.map((x) => `- ${x}`).join("\n")}`,
+    "Return the fixed pin as JSON with title, description, tags and alt_text.",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
