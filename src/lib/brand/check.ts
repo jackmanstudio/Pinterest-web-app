@@ -1,4 +1,5 @@
 import type { DesignMeta } from "./template";
+import type { VisualQuality } from "./quality";
 
 export interface PhotoStats {
   /** Laplacian standard deviation of a 400px-wide greyscale copy: higher = sharper. */
@@ -9,6 +10,8 @@ export interface PhotoStats {
   saturation: number;
   /** Share of pixels that are blown-out white or crushed black. */
   clipped: number;
+  /** Focal clarity (sharpest grid cell ÷ median cell); ~1 = no focal point, 2+ = clear subject. */
+  focus?: number;
 }
 
 export interface DesignCheck {
@@ -25,6 +28,12 @@ export interface DesignReport {
   checks: DesignCheck[];
   /** True when the photo itself is weak (blurry, badly exposed, low-res or too busy for the headline), so a new image is worth making. */
   retryPhoto: boolean;
+  /** The Visual Quality Score (0-100) with its categories, problems and fixes. */
+  quality?: VisualQuality;
+  /** The pin's creative brief (style, composition, light…), when the image was AI-made. */
+  brief?: { style: string; concept: string; composition: string; lighting: string; palette: string; textOverlay: string; variant: number };
+  /** Every attempt's score, oldest first, when the image was remade. */
+  attempts?: { score: number; problems: string[] }[];
 }
 
 /**

@@ -4,6 +4,13 @@ import { IMAGE_BUCKET, PIN_IMAGE_SIZE, type GeneratedImage } from "@/lib/ai/imag
 import { composePin } from "./compose";
 import { readTemplate, type PinTemplate } from "./template";
 import type { DesignReport } from "./check";
+import { nearestHash, visualQuality } from "./quality";
+import { isMissingColumn } from "@/lib/supabase/compat";
+import type { CreativeBrief } from "@/lib/ai/image/brief";
+import { buildImageRequest } from "@/lib/ai/image/prompt";
+import { withRetry } from "@/lib/ai/retry";
+import type { ImageProvider } from "@/lib/ai/image/types";
+import type { WorkspaceNiche } from "@/lib/types";
 
 export interface BrandArt {
   template: PinTemplate;
@@ -37,37 +44,162 @@ export async function brandPinImage(
   img: GeneratedImage,
   title: string,
   art: BrandArt,
-  opts: { demo?: boolean; angle?: string } = {},
-): Promise<GeneratedImage & { design: DesignReport }> {
+  opts: { demo?: boolean; angle?: string; others?: (string | null)[]; minimalText?: boolean } = {},
+): Promise<GeneratedImage & { design: DesignReport; hash: string | null }> {
   const size = opts.demo ? { width: 600, height: 900 } : PIN_IMAGE_SIZE;
-  const out = await composePin({ base: img.bytes, title, template: art.template, logo: art.logo, size, quality: opts.demo ? 72 : 92, angle: opts.angle, pagePhoto: img.source === "manual" });
-  return { ...img, ...out };
+  // Image-led pins (art, invitations, products) get a small caption instead of a big headline,
+  // unless the brand picked a fixed style.
+  const template = opts.minimalText && art.template.style === "auto" ? { ...art.template, style: "subtle" as const } : art.template;
+  const out = await composePin({ base: img.bytes, title, template, logo: art.logo, size, quality: opts.demo ? 72 : 93, angle: opts.angle, pagePhoto: img.source === "manual" });
+  const quality = visualQuality({ ...out.measured, nearestDuplicate: nearestHash(out.hash, opts.others ?? []), minimalText: opts.minimalText });
+  const { measured: _m, ...rest } = out;
+  void _m;
+  return { ...img, ...rest, design: { ...out.design, quality } };
+}
+
+/** How many images one pin may use at most (first try + remakes). IMAGE_MAX_ATTEMPTS, 1-3, default 2. */
+export function maxImageAttempts(env: Record<string, string | undefined> = process.env): number {
+  const n = Number(env.IMAGE_MAX_ATTEMPTS);
+  return Number.isFinite(n) && n >= 1 ? Math.min(3, Math.floor(n)) : 2;
+}
+
+export interface BestPinOptions {
+  angle?: string;
+  /** Photo hashes of other pins in this batch/account, for duplicate detection. */
+  others?: (string | null)[];
+  /** Total images allowed for this pin (default from IMAGE_MAX_ATTEMPTS). */
+  maxAttempts?: number;
+  /** Don't start another image after this time (ms since epoch), so a function never times out. */
+  deadline?: number;
+  /** Called before each remake (e.g. the budget check); throw to stop. */
+  beforeRetry?: () => Promise<void>;
+  minimalText?: boolean;
 }
 
 /**
- * Makes a branded pin and inspects it (sharpness, light, resolution, headline contrast).
- * If the photo fails, one new image is made and the better-scoring pin is kept, so a weak
- * pin is never delivered without a second try. Returns how many images were generated.
+ * Makes a branded pin, scores it (Visual Quality Score) and, when the picture is clearly
+ * defective (blurry, badly lit, low-res, unreadable or a duplicate of another pin), makes a
+ * new one with a different creative direction and the fixes from the check. Stops at the
+ * attempt limit or the deadline (never loops), and keeps the best-scoring version.
+ * `generate(attempt, fixes)` gets the attempt number (0 = first) so it can vary the brief.
  */
-/** A second image is only tried when the first took less than this. */
-export const REMAKE_WITHIN_MS = 10_000;
-
 export async function bestPinImage(
-  generate: () => Promise<GeneratedImage>,
+  generate: (attempt: number, fixes: string[]) => Promise<GeneratedImage>,
   title: string,
   art: BrandArt,
-  opts: { angle?: string } = {},
-): Promise<{ image: GeneratedImage & { design: DesignReport }; attempts: number }> {
+  opts: BestPinOptions = {},
+): Promise<{ image: GeneratedImage & { design: DesignReport; hash: string | null }; attempts: number; bestAttempt: number }> {
+  const max = opts.maxAttempts ?? maxImageAttempts();
+  const deadline = opts.deadline ?? Date.now() + 90_000;
+  const history: { score: number; problems: string[] }[] = [];
   const t0 = Date.now();
-  const raw = await generate();
-  let image = await brandPinImage(raw, title, art, { demo: raw.source === "demo", angle: opts.angle });
-  // Speed first: remake only a clearly broken photo (blurry or badly lit), and only when the first one
-  // came back fast, so a pin never waits for two slow generations.
-  const broken = image.design.checks.some((c) => (c.id === "sharp" || c.id === "exposure") && c.status === "fail");
-  if (raw.source !== "ai" || !broken || Date.now() - t0 > REMAKE_WITHIN_MS) return { image, attempts: 1 };
-  const second = await generate()
-    .then((r) => brandPinImage(r, title, art, { angle: opts.angle }))
-    .catch(() => null);
-  if (second && second.design.score > image.design.score) image = second;
-  return { image, attempts: second ? 2 : 1 };
+  const raw = await generate(0, []);
+  let best = await brandPinImage(raw, title, art, { demo: raw.source === "demo", angle: opts.angle, others: opts.others, minimalText: opts.minimalText });
+  let attempts = 1;
+  let bestAttempt = 0;
+  history.push({ score: best.design.quality!.score, problems: best.design.quality!.problems });
+  let last = best;
+  while (raw.source === "ai" && last.design.quality!.retry && attempts < max) {
+    // Only start another image if the last one would still finish before the deadline.
+    const per = (Date.now() - t0) / attempts;
+    if (Date.now() + per * 1.3 > deadline) break;
+    if (opts.beforeRetry) await opts.beforeRetry();
+    const fixes = last.design.quality!.recommendations;
+    const next = await generate(attempts, fixes)
+      .then((r) => brandPinImage(r, title, art, { angle: opts.angle, others: opts.others, minimalText: opts.minimalText }))
+      .catch(() => null);
+    attempts++;
+    if (!next) break;
+    history.push({ score: next.design.quality!.score, problems: next.design.quality!.problems });
+    last = next;
+    if (next.design.quality!.score > best.design.quality!.score) {
+      best = next;
+      bestAttempt = attempts - 1;
+    }
+  }
+  if (history.length > 1) best = { ...best, design: { ...best.design, attempts: history } };
+  return { image: best, attempts, bestAttempt };
+}
+
+/** What other pins in this account look like: photo hashes and brief signatures, for duplicate checks and variety. */
+export async function recentImageLooks(db: SupabaseClient, workspaceId: string, opts: { batchId?: string | null; exclude?: string; limit?: number } = {}): Promise<{ hashes: string[]; signatures: string[] }> {
+  let q = db.from("pin_drafts").select("id, image_quality").eq("workspace_id", workspaceId).not("image_quality", "is", null).order("updated_at", { ascending: false }).limit(opts.limit ?? 120);
+  if (opts.batchId) q = q.eq("batch_id", opts.batchId);
+  const { data, error } = await q;
+  // Older database without migration 0019: nothing to compare against yet.
+  if (error) return { hashes: [], signatures: [] };
+  const rows = (data ?? []).filter((r) => r.id !== opts.exclude) as { image_quality: { hash?: string; signature?: string } | null }[];
+  return {
+    hashes: rows.map((r) => r.image_quality?.hash).filter((h): h is string => Boolean(h)),
+    signatures: rows.map((r) => r.image_quality?.signature).filter((h): h is string => Boolean(h)),
+  };
+}
+
+/** The record saved on the draft (pin_drafts.image_quality). */
+export function imageQualityRecord(image: { design: DesignReport; hash: string | null }, brief: CreativeBrief | null, extra: Record<string, unknown> = {}) {
+  const q = image.design.quality;
+  return {
+    score: q?.score ?? null,
+    category: q?.category ?? null,
+    status: q?.status ?? "needs_review",
+    measured: q?.measured ?? null,
+    categories: q?.categories ?? [],
+    problems: q?.problems ?? [],
+    recommendations: q?.recommendations ?? [],
+    nearest_duplicate: q?.nearestDuplicate ?? null,
+    width: q?.width ?? null,
+    height: q?.height ?? null,
+    hash: image.hash,
+    signature: brief?.signature ?? null,
+    brief: brief ? { style: brief.styleLabel, concept: brief.concept, composition: brief.composition, lighting: brief.lighting, palette: brief.palette, text_overlay: brief.textOverlay, variant: brief.variant } : null,
+    attempts: image.design.attempts ?? null,
+    layout: image.design.layout,
+    checked_at: new Date().toISOString(),
+    ...extra,
+  };
+}
+
+/** Saves the quality record; silently skipped on a database without migration 0019. */
+export async function saveImageQuality(db: SupabaseClient, draftId: string, record: ReturnType<typeof imageQualityRecord>): Promise<void> {
+  const res = await db.from("pin_drafts").update({ image_quality: record }).eq("id", draftId);
+  if (res.error && !isMissingColumn(res.error)) throw new Error(res.error.message);
+}
+
+/**
+ * One AI pin image the full way: creative brief → prompt → image → Visual Quality Score →
+ * remake with a new concept when it is defective or a duplicate (bounded by the attempt
+ * limit and the deadline). Used by bulk batches and Autopilot; the Studio route does the same.
+ */
+export async function makeAiPinImage(input: {
+  provider: ImageProvider;
+  title: string;
+  scene: string;
+  kind: WorkspaceNiche;
+  angle?: string;
+  art: BrandArt;
+  imageStyle?: string;
+  keyword?: string;
+  description?: string;
+  looks?: { hashes: string[]; signatures: string[] };
+  deadline?: number;
+  beforeRetry?: () => Promise<void>;
+}): Promise<{ image: GeneratedImage & { design: DesignReport; hash: string | null }; attempts: number; brief: CreativeBrief | null }> {
+  const briefs: CreativeBrief[] = [];
+  const request = (attempt: number, fixes: string[]) => {
+    const r = buildImageRequest({
+      title: input.title, scene: input.scene, kind: input.kind, overlay: input.art.template.style, angle: input.angle, palette: input.art.template.palette,
+      imageStyle: input.imageStyle, keyword: input.keyword, description: input.description, variant: attempt, avoid: input.looks?.signatures, fixes,
+    });
+    briefs[attempt] = r.brief;
+    return r.prompt;
+  };
+  const first = request(0, []);
+  const { image, attempts, bestAttempt } = await bestPinImage(
+    (attempt, fixes) => withRetry(() => input.provider.generate(attempt ? request(attempt, fixes) : first, PIN_IMAGE_SIZE)),
+    input.title,
+    input.art,
+    { angle: input.angle, others: input.looks?.hashes, minimalText: briefs[0]?.textOverlay === "minimal", deadline: input.deadline, beforeRetry: input.beforeRetry },
+  );
+  const brief = briefs[bestAttempt] ?? null;
+  return { image, attempts, brief };
 }

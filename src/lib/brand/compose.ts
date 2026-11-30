@@ -1,8 +1,9 @@
 import "server-only";
 import path from "node:path";
 import { Resvg } from "@resvg/resvg-js";
-import sharp from "sharp";
+import sharp, { type Sharp } from "sharp";
 import { designReport, type DesignReport, type PhotoStats } from "./check";
+import type { QualityInput } from "./quality";
 import { paletteForColor, PALETTE_COLORS } from "./design";
 import { designerSvg, FONT_FILES, layoutFor, overlaySvg, type PinTemplate } from "./template";
 
@@ -45,17 +46,58 @@ export async function measurePhoto(img: Buffer): Promise<{ stats: PhotoStats; co
     if (y > 0.97 || y < 0.03) clip++;
     thirds[Math.min(2, Math.floor(Math.floor(i / 60) / 30))] += y;
   }
-  const lap = await sharp(img)
-    .resize(400)
-    .greyscale()
-    .convolve({ width: 3, height: 3, kernel: [0, 1, 0, 1, -4, 1, 0, 1, 0], offset: 128 })
-    .stats();
-  const st = await sharp(img).stats();
+  const edges = sharp(img).resize(400).greyscale().convolve({ width: 3, height: 3, kernel: [0, 1, 0, 1, -4, 1, 0, 1, 0], offset: 128 });
+  const [lap, focus, st] = await Promise.all([edges.clone().stats(), focalClarity(edges.clone()), sharp(img).stats()]);
   return {
-    stats: { sharpness: lap.channels[0].stdev, brightness: lum / px, saturation: sat / px, clipped: clip / px },
+    stats: { sharpness: lap.channels[0].stdev, brightness: lum / px, saturation: sat / px, clipped: clip / px, focus },
     color: [st.dominant.r / 255, st.dominant.g / 255, st.dominant.b / 255],
     tone: { top: thirds[0] / (px / 3), middle: thirds[1] / (px / 3), bottom: thirds[2] / (px / 3) },
   };
+}
+
+/**
+ * How clearly one area stands out: detail in the sharpest cell of a 4×6 grid divided by the
+ * median cell. A sharp subject on a soft background scores high (about 2+); a flat or evenly
+ * busy picture with no focal point scores near 1.
+ */
+async function focalClarity(edges: Sharp): Promise<number> {
+  const { data, info } = await edges.raw().toBuffer({ resolveWithObject: true });
+  const cols = 4;
+  const rows = 6;
+  const cw = Math.floor(info.width / cols);
+  const ch = Math.floor(info.height / rows);
+  const cells: number[] = [];
+  for (let r = 0; r < rows; r++)
+    for (let c = 0; c < cols; c++) {
+      let sum = 0;
+      let sq = 0;
+      let n = 0;
+      for (let y = r * ch; y < (r + 1) * ch; y += 2)
+        for (let x = c * cw; x < (c + 1) * cw; x += 2) {
+          const v = data[(y * info.width + x) * info.channels];
+          sum += v;
+          sq += v * v;
+          n++;
+        }
+      const mean = sum / n;
+      cells.push(Math.sqrt(Math.max(0, sq / n - mean * mean)));
+    }
+  const sorted = [...cells].sort((a, b) => a - b);
+  const median = sorted[Math.floor(sorted.length / 2)] || 0.0001;
+  return Math.round((sorted[sorted.length - 1] / Math.max(median, 0.5)) * 100) / 100;
+}
+
+/**
+ * 64-bit difference hash of a picture (hex). Near-identical images have hashes only a few bits
+ * apart, so duplicates in a batch can be found without storing the images twice.
+ */
+export async function photoHash(img: Buffer | Uint8Array): Promise<string> {
+  const px = await sharp(Buffer.from(img)).greyscale().resize(9, 8, { fit: "fill" }).raw().toBuffer();
+  let bits = "";
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) bits += px[y * 9 + x] > px[y * 9 + x + 1] ? "1" : "0";
+  let hex = "";
+  for (let i = 0; i < 64; i += 4) hex += parseInt(bits.slice(i, i + 4), 2).toString(16);
+  return hex;
 }
 
 /** Crops the base image to the pin size, draws the design on top and self-checks it. Returns a JPEG. */
@@ -64,6 +106,10 @@ export async function composePin({ base, title, template, logo, size, quality = 
   contentType: "image/jpeg";
   extension: "jpg";
   design: DesignReport;
+  /** Difference hash of the photo itself (before text), for duplicate checks. */
+  hash: string | null;
+  /** What was measured, for the Visual Quality Score. */
+  measured: Omit<QualityInput, "nearestDuplicate" | "minimalText">;
 }> {
   const { width: W, height: H } = size;
   const src = sharp(Buffer.from(base), { density: 144 });
@@ -88,12 +134,15 @@ export async function composePin({ base, title, template, logo, size, quality = 
   })
     .render()
     .asPng();
-  const out = await sharp(resized).composite([{ input: overlay }]).jpeg({ quality, mozjpeg: true }).toBuffer();
+  // sRGB JPEG at high quality (4:4:4 chroma keeps text edges crisp); no heavy compression.
+  const out = await sharp(resized).composite([{ input: overlay }]).toColourspace("srgb").withIccProfile("srgb").jpeg({ quality, mozjpeg: true, chromaSubsampling: "4:4:4" }).toBuffer();
   const paletteName =
     template.palette === "auto" && measured ? paletteForColor(measured.color) : template.palette === "auto" ? "auto" : template.palette;
   const design = designReport(measured?.stats ?? null, drawn?.meta ?? null, {
     paletteName: paletteName in PALETTE_COLORS || paletteName === "brand" ? paletteName : undefined,
     resolution: sourceWidth ? sourceWidth / W : undefined,
   });
-  return { bytes: new Uint8Array(out), contentType: "image/jpeg", extension: "jpg", design };
+  const hash = await photoHash(resized).catch(() => null);
+  const measuredInput = { photo: measured?.stats ?? null, meta: drawn?.meta ?? null, resolution: sourceWidth ? sourceWidth / W : undefined, width: W, height: H };
+  return { bytes: new Uint8Array(out), contentType: "image/jpeg", extension: "jpg", design, hash, measured: measuredInput };
 }

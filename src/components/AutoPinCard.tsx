@@ -82,10 +82,11 @@ export function AutoPinCard({ store, draft, error, disabled, onRetry, design, te
           <SourceBadge source={draft.source} />
           {draft.image_source && draft.image_status === "ready" && <SourceBadge source={draft.image_source} what="image" />}
         </div>
-        {design && draft.image_source !== "demo" && (
+        {design && draft.image_source !== "demo" && design.quality && <VisualQualityPanel design={design} onRetry={onRetry} disabled={disabled} />}
+        {design && draft.image_source !== "demo" && !design.quality && (
           <details className="text-xs">
             <summary className="cursor-pointer text-zinc-600">
-              Design check: <span className={design.score >= 85 ? "font-semibold text-emerald-700" : design.score >= 65 ? "font-semibold text-zinc-800" : "font-semibold text-amber-700"}>{design.score}/100</span> · {design.layout}
+              Design check: <span className="font-semibold text-zinc-800">{design.score}/100</span> · {design.layout}
             </summary>
             <ul className="mt-1 flex flex-col gap-0.5">
               {design.checks.map((c) => (
@@ -94,9 +95,6 @@ export function AutoPinCard({ store, draft, error, disabled, onRetry, design, te
                 </li>
               ))}
             </ul>
-            {design.score < 65 && (
-              <button onClick={onRetry} disabled={disabled} className="mt-1 underline disabled:opacity-50">Make a new image</button>
-            )}
           </details>
         )}
         {design && draft.image_source === "demo" && <p className="text-xs text-zinc-500">Layout: {design.layout} (design check runs on real AI images)</p>}
@@ -110,5 +108,60 @@ export function AutoPinCard({ store, draft, error, disabled, onRetry, design, te
         </div>
       </div>
     </article>
+  );
+}
+
+const CATEGORY_STYLE: Record<string, string> = {
+  Excellent: "bg-emerald-50 text-emerald-800 ring-emerald-200",
+  Good: "bg-sky-50 text-sky-800 ring-sky-200",
+  "Needs Improvement": "bg-amber-50 text-amber-800 ring-amber-200",
+  Poor: "bg-rose-50 text-rose-800 ring-rose-200",
+};
+
+/** Visual Quality Score: measured categories, problems and fixes. Not Pinterest's ranking. */
+function VisualQualityPanel({ design, onRetry, disabled }: { design: DesignReport; onRetry: () => void; disabled?: boolean }) {
+  const q = design.quality!;
+  return (
+    <details className="text-xs">
+      <summary className="flex cursor-pointer flex-wrap items-center gap-1.5 text-zinc-600">
+        <span>Visual quality</span>
+        <span className={`rounded-full px-2 py-0.5 font-semibold ring-1 ${CATEGORY_STYLE[q.category] ?? ""}`}>
+          {q.score}/100 · {q.category}
+        </span>
+        {q.status === "needs_review" && <span className="text-amber-700">Needs review</span>}
+      </summary>
+      <div className="mt-1.5 flex flex-col gap-1.5">
+        {design.brief && (
+          <p className="text-zinc-500">
+            Style: <span className="text-zinc-700">{design.brief.style}</span> · {design.layout} layout
+          </p>
+        )}
+        <ul className="flex flex-col gap-0.5">
+          {q.categories.map((c) => (
+            <li key={c.id} className="flex justify-between gap-2">
+              <span title={c.note}>{c.label}</span>
+              <span className={c.points === null ? "text-zinc-400" : "tabular-nums text-zinc-700"}>{c.points === null ? "check by eye" : `${c.points}/${c.max}`}</span>
+            </li>
+          ))}
+        </ul>
+        {q.problems.length > 0 && (
+          <ul className="list-disc pl-4 text-amber-800">
+            {q.problems.map((p) => (
+              <li key={p}>{p}</li>
+            ))}
+          </ul>
+        )}
+        {q.recommendations.length > 0 && <p className="text-zinc-600">Try: {q.recommendations.join(" ")}</p>}
+        {design.attempts && design.attempts.length > 1 && (
+          <p className="text-zinc-500">Remade automatically: {design.attempts.map((a) => a.score).join(" → ")} (best kept).</p>
+        )}
+        <p className="text-zinc-400">Scored from {q.measured} measured points. This rates the picture, not Pinterest reach.</p>
+        {q.status === "needs_review" && (
+          <button onClick={onRetry} disabled={disabled} className="self-start underline disabled:opacity-50">
+            Make a new image
+          </button>
+        )}
+      </div>
+    </details>
   );
 }

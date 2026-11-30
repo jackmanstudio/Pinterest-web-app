@@ -2,11 +2,11 @@ import { ProviderError } from "@/lib/ai/text/types";
 import type { GeneratedImage, ImageProvider } from "./types";
 
 /**
- * 2:3 portrait. 896×1344 is about 25% fewer pixels than 1024×1536 (so faster to make);
- * the pin is enlarged only 1.12× to 1000×1500 with a Lanczos resize and gentle sharpening.
- * Both sides are multiples of 16 and inside the model's 256–1920 range.
+ * 2:3 portrait at native HD: 1024×1536 is generated directly (no upscaling) and only
+ * scaled down to Pinterest's 1000×1500. Both sides are multiples of 16 and inside the
+ * model's 256–1920 range. Costs a little more of the free daily allowance than 896×1344.
  */
-export const CLOUDFLARE_PIN_SIZE = { width: 896, height: 1344 } as const;
+export const CLOUDFLARE_PIN_SIZE = { width: 1024, height: 1536 } as const;
 
 interface Options {
   accountId: string;
@@ -24,7 +24,7 @@ function sniff(bytes: Uint8Array): { contentType: string; extension: string } {
 
 /**
  * Cloudflare Workers AI adapter, default model FLUX.2 [klein] 4B (commercial use
- * allowed; Workers AI's free daily allocation covers roughly 50–60 HD pin images).
+ * allowed; Workers AI's free daily allocation covers roughly 40–50 native-HD pin images, an estimate).
  * REST: POST /accounts/{id}/ai/run/{model} with multipart form fields.
  */
 export class CloudflareImageProvider implements ImageProvider {
@@ -51,7 +51,7 @@ export class CloudflareImageProvider implements ImageProvider {
         method: "POST",
         headers: { Authorization: `Bearer ${this.opts.apiToken}` },
         body: form,
-        signal: AbortSignal.timeout(45_000),
+        signal: AbortSignal.timeout(60_000),
       });
     } catch (e) {
       throw new ProviderError(`Image provider unreachable: ${(e as Error).message}`, 502, true);

@@ -6,7 +6,7 @@ import { cleanDrafts } from "@/lib/ai/text/script";
 import { BRAND_BASE_COLUMNS, BRAND_V8_KEYS, isMissingColumn } from "@/lib/supabase/compat";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getImageProvider } from "@/lib/ai/image";
-import { IMAGE_BUCKET, PIN_IMAGE_SIZE } from "@/lib/ai/image/types";
+import { IMAGE_BUCKET } from "@/lib/ai/image/types";
 import { withRetry } from "@/lib/ai/retry";
 import { getTextProvider } from "@/lib/ai/text";
 import { PinterestApi } from "@/lib/pinterest/api";
@@ -14,8 +14,7 @@ import { checkPinterestConfig, getPinterestConfig } from "@/lib/pinterest/config
 import { ConnectionRepo } from "@/lib/pinterest/connections";
 import { describePinterestError } from "@/lib/pinterest/sync";
 import { EMPTY_BRAND, isWorkspaceNiche, type BrandSettings } from "@/lib/types";
-import { bestPinImage, brandArtFor, brandPinImage } from "@/lib/brand/server";
-import { buildImagePrompt } from "@/lib/ai/image/prompt";
+import { brandArtFor, brandPinImage, imageQualityRecord, makeAiPinImage, recentImageLooks, saveImageQuality } from "@/lib/brand/server";
 import { assertWithinBudget, BudgetExceededError } from "@/lib/usage/budget";
 import type { UsageEntry, UsageLedger } from "@/lib/usage/ledger";
 import { estimateTextCost, startOfMonthUtc } from "@/lib/usage/pricing";
@@ -345,9 +344,10 @@ export function supabaseAutopilotDeps(admin: SupabaseClient): AutopilotDeps {
             autopilot: true, status: "approved", approved_at: now, approved_by: ws.owner_id, review_note: "Auto-approved by Autopilot",
           })),
         )
-        .select("id, title, angle, image_prompt");
+        .select("id, title, angle, image_prompt, description");
       if (ins.error) throw new Error(ins.error.message);
       const art = await brandArtFor(admin, ws.workspace_id);
+      const looks = await recentImageLooks(admin, ws.workspace_id);
 
       let made = 0;
       const photos = idea.image_urls ?? [];
@@ -356,13 +356,21 @@ export function supabaseAutopilotDeps(admin: SupabaseClient): AutopilotDeps {
           // Photos from the source page first (free, and they show the real product); AI otherwise.
           const fromPage = photos.length ? await pagePhoto(photos[i % photos.length]).catch(() => null) : null;
           if (!fromPage) await assertWithinBudget(ledger, true);
-          const prompt = buildImagePrompt({ title: d.title, scene: d.image_prompt, kind: ws.niche, overlay: art.template.style, angle: d.angle, palette: art.template.palette, imageStyle: brand.image_style });
-          const best = fromPage ? null : await bestPinImage(() => withRetry(() => images.generate(prompt, PIN_IMAGE_SIZE)), d.title, art, { angle: d.angle });
-          const img = best ? best.image : await brandPinImage(fromPage!, d.title, art, { angle: d.angle });
+          const best = fromPage
+            ? null
+            : await makeAiPinImage({
+                provider: images, title: d.title, scene: d.image_prompt, kind: ws.niche, angle: d.angle, art, imageStyle: brand.image_style,
+                keyword: idea.idea, description: d.description, looks, deadline: Date.now() + 45_000, beforeRetry: () => assertWithinBudget(ledger, true),
+              });
+          const img = best ? best.image : await brandPinImage(fromPage!, d.title, art, { angle: d.angle, others: looks.hashes });
           const path = `${ws.workspace_id}/${d.id}-${Date.now()}.${img.extension}`;
           const up = await admin.storage.from(IMAGE_BUCKET).upload(path, img.bytes, { contentType: img.contentType, upsert: false });
           if (up.error) throw new Error(`Storage upload failed: ${up.error.message}`);
           await admin.from("pin_drafts").update({ image_status: "ready", image_path: path, image_source: img.source }).eq("id", d.id);
+          const record = imageQualityRecord(img, best?.brief ?? null);
+          await saveImageQuality(admin, d.id, record).catch(() => {});
+          if (record.hash) looks.hashes.push(record.hash);
+          if (record.signature) looks.signatures.push(record.signature);
           await ledger.record({ workspace_id: ws.workspace_id, kind: "image", provider: img.provider, model: img.model, source: img.source, input_tokens: 0, output_tokens: 0, images: best?.attempts ?? 0, est_cost_usd: img.est_cost_usd * (best?.attempts ?? 0), status: "ok", error: null });
           made++;
         } catch (err) {
