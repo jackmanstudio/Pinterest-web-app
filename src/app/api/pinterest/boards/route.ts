@@ -79,3 +79,48 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: msg }, { status });
   }
 }
+
+/**
+ * GET /api/pinterest/boards?workspace=[&refresh=1] — the connected account's boards.
+ * refresh=1 reads them fresh from Pinterest first (and saves them); otherwise
+ * the last synced copy is returned.
+ */
+export async function GET(request: Request) {
+  const sp = new URL(request.url).searchParams;
+  const ws = WorkspaceSlug.safeParse(sp.get("workspace"));
+  if (!ws.success) return NextResponse.json({ error: "Invalid request" }, { status: 400 });
+  if (sp.get("refresh") === "1") {
+    const limited = rateLimited(request, "pinterest");
+    if (limited) return limited;
+  }
+  let pc: Awaited<ReturnType<typeof pinterestContext>>;
+  try {
+    pc = await pinterestContext(ws.data);
+  } catch (err) {
+    const e = err as HttpError;
+    return NextResponse.json({ error: e.message }, { status: e.status ?? 500 });
+  }
+  const { api, repo, workspaceId, ctx } = pc;
+  try {
+    if (sp.get("refresh") === "1") {
+      const conn = await repo.get(workspaceId);
+      if (!conn) return NextResponse.json({ error: "Connect Pinterest to this account first." }, { status: 409 });
+      const token = await repo.accessToken(api, conn);
+      const live = await api.paginate<PinterestBoard>(token, "/boards", 10, 250);
+      const now = new Date().toISOString();
+      const rows = live.items.map((b) => ({ workspace_id: workspaceId, board_id: b.id, name: b.name, description: b.description ?? null, privacy: b.privacy ?? null, pin_count: b.pin_count ?? null, synced_at: now }));
+      const admin = getAdminSupabase();
+      if (rows.length) await admin.from("pinterest_boards").upsert(rows, { onConflict: "workspace_id,board_id" });
+      if (!live.truncated) await admin.from("pinterest_boards").delete().eq("workspace_id", workspaceId).lt("synced_at", now);
+    }
+    if (ctx.mode !== "supabase") throw new HttpError(503, "Supabase required");
+    const { data, error } = await ctx.db.from("pinterest_boards").select("board_id, name, description, privacy, pin_count, synced_at").eq("workspace_id", workspaceId).order("name");
+    if (error) throw new Error(error.message);
+    return NextResponse.json({ boards: data ?? [] });
+  } catch (err) {
+    if (err instanceof HttpError) return NextResponse.json({ error: err.message }, { status: err.status });
+    const msg = describePinterestError(err);
+    if (err instanceof ReconnectRequired || (err instanceof PinterestApiError && err.isAuth)) await repo.markNeedsReconnect(workspaceId, msg);
+    return NextResponse.json({ error: msg }, { status: err instanceof PinterestApiError && err.isRateLimited ? 429 : 502 });
+  }
+}

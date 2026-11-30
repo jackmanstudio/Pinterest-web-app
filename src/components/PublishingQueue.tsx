@@ -169,7 +169,7 @@ export function PublishingQueue({ kind }: { kind: WorkspaceKind }) {
         {jobs === null ? (
           <div className="space-y-2" aria-busy="true">{[0, 1, 2].map((i) => <div key={i} className="h-16 animate-pulse rounded-lg bg-zinc-100" />)}</div>
         ) : jobs.length === 0 ? (
-          <p className="py-6 text-center text-sm text-zinc-500">
+          err ? null : <p className="py-6 text-center text-sm text-zinc-500">
             {view === "queue" ? <>Nothing waiting to publish. Approve pins and schedule them in <Link className="underline" href={`/w/${kind}/publish`}>Review & publish</Link>.</> : view === "history" ? "No published pins yet." : "No failed pins. 🎉"}
           </p>
         ) : (

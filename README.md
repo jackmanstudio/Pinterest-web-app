@@ -1,6 +1,6 @@
 # Pin AI Studio
 
-Multi-workspace Pinterest content studio: enter a pin idea, get five distinct pin drafts, edit, and save. Built in phases from the development brief.
+Multi-account content studio for Pinterest: enter a pin idea (or up to 50 keywords), get finished pins with images and SEO text, review and approve them, then schedule and publish through the official Pinterest API v5. Built with Next.js 16 (React 19, TypeScript), Tailwind CSS 4 and Supabase (Postgres, Auth, Storage), hosted on Vercel.
 
 ## Integration status
 
@@ -173,6 +173,52 @@ The brief requires approval before publishing. Autopilot is the owner's standing
 - **Built to become a full agent:** ideas come from an `IdeaSource` (`src/lib/autopilot/engine.ts`). Today it's the user's queue; a trends- or analytics-driven source can plug into the same interface (`autopilot_ideas.source` already allows `trends` and `agent`).
 - **Scheduler:** Vercel Pro cron, or a free external scheduler such as cron-job.org calling `GET https://<domain>/api/cron/autopilot` hourly and `/api/cron/publish-due` every 5 minutes with the `Authorization` header. Vercel Hobby crons run only once a day.
 
+## Bulk keywords, publishing queue and API (migration 0018)
+
+- **Bulk keywords** (`/w/<account>/bulk`): paste or import up to 50 keywords from CSV, edit/remove them, see total / valid / invalid / duplicate counts (nothing is dropped silently), choose 1, 2, 3, 5 or a custom 1-5 pins per keyword and see the workload (50 × 3 = 150 pins, 150 images). Batches can be saved and started later, cancelled, resumed and retried.
+- **Background generation:** keywords are claimed one at a time from `keyword_batch_items` with a row lock (`claim_batch_item`, `FOR UPDATE SKIP LOCKED`, at most 2 at once per account). Supabase pg_cron calls `/api/cron/generate` every 2 minutes, so batches finish with the browser closed; while the page is open it also asks for the next keyword. Interrupted keywords are taken again after 10 minutes, up to 3 tries, and drafts already written are reused. Pins arrive as plain drafts: nothing is approved or published automatically.
+- **Publishing queue** (`/w/<account>/queue`): waiting and publishing jobs with retry count, next retry time and last error; published history with Pinterest pin ID/URL, date/board filters, search and CSV export; failed pins with the exact reason, retry, reschedule, edit and delete. Pause/resume per account.
+- **Retries:** rate limits (Retry-After honoured, capped at 6 h), Pinterest 5xx and network timeouts retry with exponential backoff up to `max_attempts` (3). Auth failures, invalid boards, bad images and other 4xx stop at once, mark the connection "Reconnect needed" when it's an auth problem, and notify the user. Each attempt is in `audit_events`.
+- **Notifications** (bell, top left): pin published, pin failed, Pinterest disconnected, token expired / reconnect needed, batch done / failed, queue paused. Repeats of the same unread problem are collapsed.
+- **Boards:** search, privacy filter, set default board, edit and delete (type the board's name) on the Pinterest page. Only boards of the account's own connection can be used.
+- **Calendar:** month, week, day and a scheduled list, time zone picker, drag a scheduled pin to another day to move it.
+
+Run `supabase/migrations/0018_bulk_batches_notifications.sql` once in the Supabase SQL editor. If the scheduler from 0017 is already set up, the generator job is added automatically; otherwise run `select public.setup_cron_jobs('https://your-app.vercel.app');`.
+
+### API endpoints
+
+All endpoints check the Supabase session, the account's ownership (row-level security) and the request body (zod). Tokens and the client secret never reach the browser.
+
+| Endpoint | What it does |
+| --- | --- |
+| `GET /api/pinterest/connect?workspace=` | Starts OAuth (signed, httpOnly state cookie, 10 min) |
+| `GET /api/pinterest/callback` | Validates state + user, exchanges the code, stores encrypted tokens |
+| `GET /api/pinterest/status?workspace=` | Connection (no tokens), scopes, expiry, boards, history |
+| `POST /api/pinterest/disconnect` | Deletes tokens + synced data, cancels queued publishes |
+| `GET /api/pinterest/boards?workspace=[&refresh=1]` | Boards (fresh from Pinterest with `refresh=1`) |
+| `POST /api/pinterest/boards` | Create a board (confirmed, duplicate names refused) |
+| `PATCH/DELETE /api/pinterest/boards/:id`, `POST … {action:"set_default"}` | Edit, delete, default board |
+| `POST /api/pins/generate` | Queue background generation for keywords (returns a batch id) |
+| `GET /api/pins`, `GET/PATCH/DELETE /api/pins/:id` | List, read, edit, delete pins |
+| `POST /api/pins/:id/{approve,reject,publish,schedule,reschedule,cancel,retry}` | Workflow actions (live ones need `confirm: true`) |
+| `POST /api/pins/bulk-schedule` | Schedule many approved pins, spaced out |
+| `GET /api/publishing-queue`, `/api/publishing-history`, `/api/publishing-failures` | Queue views (`format=csv` on history) |
+| `POST /api/publishing-queue/pause`, `/resume` | Pause / resume an account's queue |
+| `GET/POST /api/batches`, `/api/batches/:id`, `/api/batches/:id/action` | Bulk batches |
+| `GET/POST /api/notifications` | List / mark read |
+| `POST /api/cron/{publish-due,generate,autopilot}` | Scheduler only (Vault secret or `CRON_SECRET`) |
+
+### Pinterest app settings
+
+- **Scopes:** `user_accounts:read`, `boards:read`, `pins:read`, plus `boards:write`, `pins:write` when `PINTEREST_ENABLE_PUBLISHING=true`.
+- **Access tier:** Trial access works in sandbox (`PINTEREST_ENV=sandbox`, pins visible only to you). Publishing for real needs **Standard access** and `PINTEREST_ENV=production`.
+- **Redirect URI:** `https://<your-domain>/api/pinterest/callback`, the same value as `PINTEREST_REDIRECT_URI`.
+- **Media:** image pins are sent inline (`media_source.source_type = image_base64`, PNG/JPEG from private Supabase Storage). Pinterest's `/v5/media` upload is only needed for video pins, which this app doesn't make.
+
+### Data retention
+
+Audit events, notifications and finished jobs stay until the account is deleted (Account & data). Deleting an account removes its images, pins, batches, jobs, notifications and Pinterest tokens. Disconnecting Pinterest deletes the stored tokens immediately.
+
 ## Phase 6: production readiness (this build)
 
 - **Row-level security** on every table, tested on real Postgres (`supabase/tests/10_rls_test.sql`, 22 checks): workspace isolation, draft-status guards, Pinterest tokens invisible to users, one publish job per draft, single job claim, storage folders per workspace.
@@ -199,7 +245,7 @@ The brief requires approval before publishing. Autopilot is the owner's standing
 2. All env vars from `.env.example` set on the host; `TOKEN_ENCRYPTION_KEY` and `CRON_SECRET` are random 32-byte values, stored only there.
 3. Pinterest app redirect URI set to `https://<your-domain>/api/pinterest/callback`, Standard access approved before publishing for real.
 4. `AI_MONTHLY_BUDGET_USD` set to a figure you are comfortable with.
-5. Scheduler calling `POST /api/cron/publish-due` with `Authorization: Bearer $CRON_SECRET` every 5 minutes (only needed for scheduled pins).
+5. Scheduler: run migrations 0017 + 0018 and `select public.setup_cron_jobs('https://<your-domain>');` once. Supabase then calls publish-due (5 min), generate (2 min) and autopilot (hourly) itself.
 6. Uptime monitor on `/api/health`, log drain connected.
 7. CI green.
 
