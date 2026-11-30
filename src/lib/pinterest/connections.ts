@@ -3,11 +3,14 @@ import { decryptToken, encryptToken, needsReencrypt } from "@/lib/crypto/tokens"
 import type { PinterestAccount, PinterestBoard, PinterestPin, TokenResponse } from "./api";
 import { pinImageUrl, type PinterestApi } from "./api";
 import { ensureAccessTokenLocked } from "./sync";
+import { notify, workspaceOwner } from "@/lib/notifications/server";
 import type { PinterestEnv } from "./config";
 
 /** Connection details that are safe to send to the browser (no tokens). */
 export interface ConnectionInfo {
   environment: PinterestEnv;
+  /** Pinterest's id for the connected account (not secret). */
+  pinterest_user_id: string | null;
   username: string;
   account_type: string | null;
   profile_image: string | null;
@@ -29,7 +32,7 @@ export interface StoredConnection extends ConnectionInfo {
 }
 
 const SAFE_COLUMNS =
-  "environment, username, account_type, profile_image, scopes, status, access_expires_at, refresh_expires_at, sync_status, sync_error, last_synced_at, connected_at";
+  "environment, pinterest_user_id, username, account_type, profile_image, scopes, status, access_expires_at, refresh_expires_at, sync_status, sync_error, last_synced_at, connected_at";
 
 export function tokenExpiries(t: TokenResponse, now = Date.now()) {
   const access = new Date(now + t.expires_in * 1000).toISOString();
@@ -186,6 +189,19 @@ export class ConnectionRepo {
 
   async markNeedsReconnect(workspaceId: string, reason: string) {
     await this.admin.from("pinterest_connections").update({ status: "needs_reconnect", sync_status: "error", sync_error: reason }).eq("workspace_id", workspaceId);
+    const owner = await workspaceOwner(this.admin, workspaceId).catch(() => null);
+    if (owner) {
+      const expired = /expired/i.test(reason);
+      await notify(this.admin, {
+        ownerId: owner.ownerId,
+        workspaceId,
+        kind: expired ? "token_expired" : "reauth_required",
+        title: expired ? "Pinterest login expired" : "Reconnect Pinterest",
+        body: `${reason} Scheduled pins wait until you reconnect.`,
+        link: `/w/${owner.slug}/pinterest`,
+        dedupeKey: `reauth:${workspaceId}`,
+      });
+    }
   }
 
   /** Atomically claims the sync slot. Returns false if a recent sync is still running. */
@@ -234,11 +250,13 @@ export class ConnectionRepo {
     if (error) throw new Error(error.message);
   }
 
-  async disconnect(workspaceId: string) {
-    await this.stopPendingPublishing(workspaceId);
+  /** Returns how many scheduled pins were stopped. */
+  async disconnect(workspaceId: string): Promise<number> {
+    const stopped = await this.stopPendingPublishing(workspaceId);
     for (const table of ["pinterest_pins", "pinterest_boards", "pinterest_connections"]) {
       const { error } = await this.admin.from(table).delete().eq("workspace_id", workspaceId);
       if (error) throw new Error(error.message);
     }
+    return stopped;
   }
 }

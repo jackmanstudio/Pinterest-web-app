@@ -7,6 +7,7 @@ import { describePinterestError } from "@/lib/pinterest/sync";
 import { getRequestContext, HttpError } from "@/lib/server/context";
 import { isWorkspaceKind } from "@/lib/types";
 import { reportError } from "@/lib/server/errors";
+import { getAdminSupabase } from "@/lib/supabase/admin";
 
 /** Pinterest redirects here with ?code&state (or ?error). */
 export async function GET(request: Request) {
@@ -38,7 +39,13 @@ export async function GET(request: Request) {
     const { api, repo, cfg, workspaceId } = await pinterestContext(st.workspace);
     const tokens = await api.exchangeCode(code);
     const account = await api.account(tokens.access_token);
+    const before = await repo.info(workspaceId);
     await repo.save(workspaceId, cfg.env, tokens, account, cfg.scopes);
+    // Connection history (shown on the Pinterest page). Never logs the code or tokens.
+    await getAdminSupabase().from("audit_events").insert({
+      workspace_id: workspaceId, actor_id: ctx.user.id, action: before ? "pinterest_reconnected" : "pinterest_connected", target_type: "workspace", target_id: workspaceId,
+      details: { username: account.username, environment: cfg.env, scopes: tokens.scope ?? cfg.scopes.join(",") },
+    });
     return back(st.workspace, "connected=1");
   } catch (err) {
     const msg = err instanceof HttpError ? err.message : describePinterestError(err);

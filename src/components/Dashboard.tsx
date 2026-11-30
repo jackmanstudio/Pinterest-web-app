@@ -157,7 +157,11 @@ export function Dashboard() {
     { label: "Scheduled", v: count("scheduled"), href: "calendar", dot: "bg-violet-400", glow: "rgba(167,139,250,0.4)" },
     { label: "In review", v: count("in_review"), href: "publish", dot: "bg-amber-300", glow: "rgba(252,211,77,0.35)" },
     { label: "Pins made", v: view.length, href: "drafts", dot: "bg-rose-400", glow: "rgba(251,113,133,0.4)" },
+    { label: "Failed", v: view.filter((p) => p.draft.status === "approved" && /^Publishing (failed|was interrupted)/.test(p.draft.review_note ?? "")).length, href: "queue?tab=failed", dot: "bg-red-500", glow: "rgba(239,68,68,0.35)" },
+    { label: "Pinterest connected", v: spaces.filter((w) => (filter === "all" || w.kind === filter) && w.connected).length, href: "pinterest", dot: "bg-sky-400", glow: "rgba(56,189,248,0.35)" },
   ];
+  const upcoming = view.filter((p) => p.draft.status === "scheduled" && p.draft.scheduled_for).sort((a, b) => a.draft.scheduled_for!.localeCompare(b.draft.scheduled_for!)).slice(0, 5);
+  const recentlyPublished = view.filter((p) => p.draft.published_at).sort((a, b) => b.draft.published_at!.localeCompare(a.draft.published_at!)).slice(0, 5);
   const FRAME = ["from-orange-300 to-rose-600", "from-fuchsia-400 to-violet-700", "from-amber-200 to-orange-600", "from-rose-300 to-red-700", "from-violet-300 to-indigo-700"];
 
   return (
@@ -242,7 +246,7 @@ export function Dashboard() {
       {err && <p className="rounded-2xl border border-red-400/30 bg-red-500/10 p-3 text-sm text-red-200">Could not load your pins: {err}</p>}
 
       {/* Glass stats */}
-      <section className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Key numbers">
+      <section className="grid grid-cols-2 gap-3 sm:grid-cols-3" aria-label="Key numbers">
         {stats.map((st) => (
           <Link key={st.label} href={at(st.href)} className={`${glass} group relative overflow-hidden p-4 transition hover:bg-white/[0.1] sm:p-5`}>
             <div aria-hidden className="pointer-events-none absolute -right-8 -top-10 h-28 w-28 rounded-full blur-2xl transition-opacity group-hover:opacity-100" style={{ background: st.glow, opacity: 0.6 }} />
@@ -253,6 +257,32 @@ export function Dashboard() {
             <p className="relative mt-3 font-[family-name:var(--font-display)] text-5xl font-bold leading-none tracking-tight tabular-nums text-white">{n(st.v)}</p>
           </Link>
         ))}
+      </section>
+
+      {/* Upcoming + activity + quick links */}
+      <section className="grid gap-3 lg:grid-cols-3" aria-label="Publishing">
+        <div className={`${glass} p-4 sm:p-5`}>
+          <h2 className="text-[15px] font-semibold">Upcoming</h2>
+          {pins === null ? <div className="mt-3 h-16 animate-pulse rounded-lg bg-white/5" /> : upcoming.length === 0 ? <p className="mt-2 text-sm text-white/50">Nothing scheduled.</p> : (
+            <ul className="mt-2 space-y-1.5 text-sm">
+              {upcoming.map((p) => <li key={p.draft.id} className="flex gap-2"><span className="shrink-0 text-xs tabular-nums text-violet-300">{new Date(p.draft.scheduled_for!).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span><span className="truncate text-white/85">{p.draft.title}</span></li>)}
+            </ul>
+          )}
+        </div>
+        <div className={`${glass} p-4 sm:p-5`}>
+          <h2 className="text-[15px] font-semibold">Recently published</h2>
+          {pins === null ? <div className="mt-3 h-16 animate-pulse rounded-lg bg-white/5" /> : recentlyPublished.length === 0 ? <p className="mt-2 text-sm text-white/50">No pins published yet.</p> : (
+            <ul className="mt-2 space-y-1.5 text-sm">
+              {recentlyPublished.map((p) => <li key={p.draft.id} className="flex gap-2"><span className="shrink-0 text-xs tabular-nums text-emerald-300">{new Date(p.draft.published_at!).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span><span className="truncate text-white/85">{p.draft.title}</span></li>)}
+            </ul>
+          )}
+        </div>
+        <div className={`${glass} flex flex-col gap-2 p-4 sm:p-5`}>
+          <h2 className="text-[15px] font-semibold">Quick actions</h2>
+          <Link href={noAccounts ? ADD : at("bulk")} className="rounded-xl bg-white/[0.08] px-3 py-2 text-sm font-medium hover:bg-white/[0.14]">Bulk generate from keywords →</Link>
+          <Link href={noAccounts ? ADD : at("calendar")} className="rounded-xl bg-white/[0.08] px-3 py-2 text-sm font-medium hover:bg-white/[0.14]">Publishing calendar →</Link>
+          <Link href={noAccounts ? ADD : at("queue")} className="rounded-xl bg-white/[0.08] px-3 py-2 text-sm font-medium hover:bg-white/[0.14]">Queue & history →</Link>
+        </div>
       </section>
 
       {/* Pins in glass frames */}

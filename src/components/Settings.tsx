@@ -11,6 +11,8 @@ import { defaultCategories } from "@/lib/categories/taxonomy";
 
 import { LANGUAGES } from "@/lib/brand/languages";
 import { WorkspaceError } from "./WorkspaceError";
+import { PublishingDefaults } from "./PublishingDefaults";
+import { isSupabaseConfigured } from "@/lib/supabase/config";
 const IMAGE_STYLES = ["Editorial photography", "Lifestyle photography", "Flat lay", "Studio product shot", "Illustration", "Minimal still life", "Moody film photography"];
 
 export function Settings({ kind }: { kind: WorkspaceKind }) {
@@ -263,6 +265,7 @@ export function Settings({ kind }: { kind: WorkspaceKind }) {
         sampleTitle={workspace?.niche === "fashion" ? "7 Autumn Trench Coat Outfits for Rainy Days" : "Your Pin Title Goes Right Here"}
         onSaved={setBrand}
       />
+      {isSupabaseConfigured && <PublishingDefaults kind={kind} />}
     </div>
   );
 }

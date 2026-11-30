@@ -1,6 +1,7 @@
 "use client";
 import { PageTitle } from "./PageTitle";
 import { PinterestHealth } from "./PinterestHealth";
+import { BoardsManager } from "./BoardsManager";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import type { ConnectionInfo } from "@/lib/pinterest/connections";
@@ -14,18 +15,21 @@ interface StatusData {
   boards: Board[];
   pins: Pin[];
   pin_total?: number;
+  history?: { action: string; at: string; username: string | null }[];
+  default_board_id?: string | null;
   error?: string;
 }
+const HISTORY_LABEL: Record<string, string> = { pinterest_connected: "Connected", pinterest_reconnected: "Reconnected", pinterest_disconnected: "Disconnected" };
 
 const when = (s: string | null) => (s ? new Date(s).toLocaleString() : "never");
 
 export function PinterestPanel({ kind }: { kind: WorkspaceKind }) {
   const params = useSearchParams();
   const [data, setData] = useState<StatusData | null>(null);
-  const [boardQuery, setBoardQuery] = useState("");
   const [error, setError] = useState<string | null>(params.get("error"));
   const [notice, setNotice] = useState<string | null>(params.get("connected") ? "Pinterest connected. Run a sync to load your boards and pins." : null);
   const [busy, setBusy] = useState<"idle" | "sync" | "disconnect">("idle");
+  const [now] = useState(() => Date.now());
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
 
   const load = useCallback(async () => {
@@ -137,6 +141,7 @@ export function PinterestPanel({ kind }: { kind: WorkspaceKind }) {
               {conn.profile_image && <img src={conn.profile_image} alt="" className="h-10 w-10 rounded-full" />}
               <div>
                 <p className="font-medium">@{conn.username}</p>
+                {conn.pinterest_user_id && <p className="text-xs text-zinc-500">Account ID {conn.pinterest_user_id}</p>}
                 <p className="text-xs text-zinc-600">
                   {conn.account_type ?? "account"} · {conn.environment === "sandbox" ? "Sandbox" : "Production"} · connected {when(conn.connected_at)}
                 </p>
@@ -147,7 +152,8 @@ export function PinterestPanel({ kind }: { kind: WorkspaceKind }) {
             </div>
             <p><span className="font-medium">Granted scopes:</span> {conn.scopes.join(", ") || "none reported"}</p>
             <p>
-              <span className="font-medium">Access token expires:</span> {when(conn.access_expires_at)} (refreshed automatically)
+              <span className="font-medium">Access token expires:</span> {when(conn.access_expires_at)}{" "}
+              {Date.parse(conn.access_expires_at) < now ? <span className="text-red-700">(expired: it renews on the next use, or reconnect)</span> : "(refreshed automatically)"}
               {conn.refresh_expires_at && <> · <span className="font-medium">login valid until:</span> {when(conn.refresh_expires_at)}</>}
             </p>
             <p>
@@ -172,7 +178,16 @@ export function PinterestPanel({ kind }: { kind: WorkspaceKind }) {
                   <button onClick={() => setConfirmDisconnect(false)} className="underline">Cancel</button>
                 </span>
               )}
+              {conn.status === "active" && <a href={`/api/pinterest/connect?workspace=${kind}`} className="text-zinc-700 underline-offset-2 hover:underline">Reauthorize</a>}
             </div>
+            {data?.history && data.history.length > 0 && (
+              <details>
+                <summary className="cursor-pointer font-medium">Connection history</summary>
+                <ul className="mt-1 text-xs text-zinc-600">
+                  {data.history.map((h, i) => <li key={i}>{HISTORY_LABEL[h.action] ?? h.action}{h.username ? ` @${h.username}` : ""} · {when(h.at)}</li>)}
+                </ul>
+              </details>
+            )}
           </div>
         )}
       </section>
@@ -182,25 +197,7 @@ export function PinterestPanel({ kind }: { kind: WorkspaceKind }) {
       {conn && data && (
         <>
           <section className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm">
-            <div className="flex flex-wrap items-center gap-3">
-              <h2 className="text-lg font-semibold">Boards ({data.boards.length})</h2>
-              {data.boards.length > 6 && (
-                <input aria-label="Search boards" placeholder="Search boards…" value={boardQuery} onChange={(e) => setBoardQuery(e.target.value)} className="ml-auto rounded-md border border-zinc-300 px-2 py-1 text-sm" />
-              )}
-            </div>
-            {data.boards.length === 0 ? (
-              <p className="mt-2 text-sm text-zinc-600">No boards synced yet.</p>
-            ) : (
-              <ul className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                {data.boards.filter((b) => !boardQuery.trim() || `${b.name} ${b.description ?? ""}`.toLowerCase().includes(boardQuery.trim().toLowerCase())).map((b) => (
-                  <li key={b.board_id} className="rounded-md border border-zinc-200 p-3 text-sm">
-                    <p className="font-medium">{b.name}</p>
-                    {b.description && <p className="line-clamp-2 text-xs text-zinc-600">{b.description}</p>}
-                    <p className="text-xs text-zinc-500">{b.privacy ?? ""}{b.pin_count != null ? ` · ${b.pin_count} pins` : ""} · ID {b.board_id}</p>
-                  </li>
-                ))}
-              </ul>
-            )}
+            <BoardsManager kind={kind} boards={data.boards} defaultBoardId={data.default_board_id ?? null} canWrite={conn.scopes.includes("boards:write")} onChanged={load} />
           </section>
           <section className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm">
             <h2 className="text-lg font-semibold">Pins ({data.pin_total ?? data.pins.length}){(data.pin_total ?? 0) > data.pins.length ? ` · showing latest ${data.pins.length}` : ""}</h2>

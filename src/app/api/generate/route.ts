@@ -14,6 +14,8 @@ import type { UsageEntry } from "@/lib/usage/ledger";
 import { estimateTextCost } from "@/lib/usage/pricing";
 import type { GenerateResponse } from "@/lib/types";
 import { errorResponse } from "@/lib/server/errors";
+import { styleHint } from "@/lib/preferences";
+import { loadPreferences } from "@/lib/preferences/server";
 
 // Non-English pins can take over a minute on the free text model.
 export const maxDuration = 150;
@@ -38,6 +40,11 @@ export async function POST(request: Request) {
     const ctx = await getRequestContext();
     ledger = ctx.ledger;
     const workspaceId = await workspaceIdFor(ctx, parsed.data.workspace);
+    // The account's default title/description style (Settings) is added to the brand voice.
+    if (ctx.mode === "supabase" && workspaceId) {
+      const prefs = await loadPreferences(ctx.db, workspaceId).catch(() => null);
+      if (prefs) parsed.data.brand = { ...parsed.data.brand, voice: [parsed.data.brand.voice, styleHint(prefs)].filter(Boolean).join(" ") };
+    }
     const provider = getTextProvider();
     usageBase = { workspace_id: workspaceId, workspace_kind: parsed.data.workspace, kind: "text", provider: provider.name, model: null, source: provider.source, images: 0 };
     await assertWithinBudget(ctx.ledger, provider.source === "ai");

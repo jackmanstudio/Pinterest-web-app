@@ -6,6 +6,7 @@ import { isMissingColumn } from "@/lib/supabase/compat";
 import { WorkspaceSlug } from "@/lib/workspaces/schema";
 import { rateLimited } from "@/lib/server/rateLimit";
 import { errorResponse } from "@/lib/server/errors";
+import { notify } from "@/lib/notifications/server";
 
 const Body = z.object({ workspace: WorkspaceSlug, paused: z.boolean() });
 
@@ -32,6 +33,12 @@ export async function POST(request: Request) {
       target_id: workspaceId,
       details: {},
     });
+    if (parsed.data.paused) {
+      await notify(admin, {
+        ownerId: ctx.user.id, workspaceId, kind: "queue_paused", title: "Publishing paused",
+        body: "Scheduled pins stay in the queue and publish after you press Resume.", link: `/w/${parsed.data.workspace}/queue`, dedupeKey: `paused:${workspaceId}`,
+      });
+    }
     return NextResponse.json({ ok: true, paused: parsed.data.paused });
   } catch (err) {
     if (err instanceof HttpError) return NextResponse.json({ error: err.message }, { status: err.status });
