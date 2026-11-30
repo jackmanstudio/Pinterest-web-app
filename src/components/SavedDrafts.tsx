@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import type { BrandSettings, Category, DraftContent, DraftStatus, DraftVersion, PinDraft, WorkspaceKind } from "@/lib/types";
 import { STATUS_LABELS } from "@/lib/types";
-import { EMPTY_FILTER, filterDrafts, libraryDuplicates, type LibraryFilter } from "@/lib/library/filter";
+import { EMPTY_FILTER, filterDrafts, libraryDuplicates, SORT_LABELS, sortDrafts, type LibraryFilter, type LibrarySort } from "@/lib/library/filter";
 import { DraftEditor, draftErrors } from "./DraftEditor";
 import { DraftImage } from "./DraftImage";
 import { useWorkspace } from "./useWorkspace";
@@ -56,7 +56,8 @@ export function SavedDrafts({ kind }: { kind: WorkspaceKind }) {
   const [busyId, setBusyId] = useState<string | null>(null);
   /** Last automatic fix per pin, with the text it replaced (for Undo). */
   const [fixes, setFixes] = useState<Record<string, { result: FixResult; prev: DraftContent & { link: string | null } }>>({});
-  const [bulk, setBulk] = useState<{ running: boolean; done: number; total: number; fixed: number; before: number; after: number } | null>(null);
+  const [bulk, setBulk] = useState<{ running: boolean; done: number; total: number; fixed: number; failed: string[]; before: number; after: number; scope: "all" | "selected" } | null>(null);
+  const [sort, setSort] = useState<LibrarySort>("newest");
   /** Pins ticked for "Download selected". */
   const [picked, setPicked] = useState<Set<string>>(new Set());
 
@@ -72,7 +73,13 @@ export function SavedDrafts({ kind }: { kind: WorkspaceKind }) {
   }, [store, workspace]);
 
   const childIds = (id: string) => categories.filter((c) => c.parent_id === id).map((c) => c.id);
-  const visible = useMemo(() => (drafts ? filterDrafts(drafts, filter, childIds) : []), [drafts, filter, categories]); // eslint-disable-line react-hooks/exhaustive-deps
+  const visible = useMemo(() => {
+    if (!drafts) return [];
+    const list = filterDrafts(drafts, filter, childIds);
+    const scoreOf = (d: PinDraft) =>
+      reviewDraft(pick(d), { bannedWords: brand?.banned_words, focusKeywords: brand?.focus_keywords, trendKeywords, today: new Date(), idea: d.idea, link: d.link }).score;
+    return sortDrafts(list, sort, scoreOf);
+  }, [drafts, filter, categories, sort, brand, trendKeywords]); // eslint-disable-line react-hooks/exhaustive-deps
   const dupes = useMemo(() => libraryDuplicates(drafts ?? []), [drafts]);
 
   if (wsError) return <WorkspaceError error={wsError} />;
@@ -232,14 +239,21 @@ export function SavedDrafts({ kind }: { kind: WorkspaceKind }) {
     }
   }
 
-  /** Runs the automatic fix on every pin that is not scheduled, published or archived. */
-  async function fixAll() {
-    const targets = drafts!.filter((d) => !d.archived_at && !isLocked(d));
+  /**
+   * Runs the automatic fix on many pins: every pin (not scheduled, published or
+   * archived), only the ticked ones, or only the ones that failed last time.
+   * Each pin is saved on its own, so one failure never loses the others.
+   */
+  async function fixMany(scope: "all" | "selected", onlyIds?: string[]) {
+    const pool = onlyIds ? new Set(onlyIds) : scope === "selected" ? picked : null;
+    const targets = drafts!.filter((d) => !d.archived_at && !isLocked(d) && (!pool || pool.has(d.id)));
+    if (!targets.length) return;
     const scoreOf = (d: PinDraft) => reviewDraft(edits[d.id] ?? pick(d), qualityCtx(d)).score;
     const avg = (n: number[]) => (n.length ? Math.round(n.reduce((a, b) => a + b, 0) / n.length) : 0);
     const before = targets.map(scoreOf);
     const after = [...before];
-    setBulk({ running: true, done: 0, total: targets.length, fixed: 0, before: avg(before), after: avg(before) });
+    const failed: string[] = [];
+    setBulk({ running: true, done: 0, total: targets.length, fixed: 0, failed: [], before: avg(before), after: avg(before), scope });
     let fixed = 0;
     for (const [i, d] of targets.entries()) {
       try {
@@ -249,11 +263,12 @@ export function SavedDrafts({ kind }: { kind: WorkspaceKind }) {
           after[i] = r.after;
         }
       } catch (err) {
+        failed.push(d.id);
         fail(d.id, err);
       }
-      setBulk({ running: true, done: i + 1, total: targets.length, fixed, before: avg(before), after: avg(after) });
+      setBulk({ running: true, done: i + 1, total: targets.length, fixed, failed: [...failed], before: avg(before), after: avg(after), scope });
     }
-    setBulk({ running: false, done: targets.length, total: targets.length, fixed, before: avg(before), after: avg(after) });
+    setBulk({ running: false, done: targets.length, total: targets.length, fixed, failed, before: avg(before), after: avg(after), scope });
   }
 
   async function downloadImage(d: PinDraft) {
@@ -277,6 +292,7 @@ export function SavedDrafts({ kind }: { kind: WorkspaceKind }) {
   const filtered = JSON.stringify(filter) !== JSON.stringify(EMPTY_FILTER);
   const selectedShown = visible.filter((d) => picked.has(d.id)).map((d) => d.id);
   const allShownPicked = visible.length > 0 && selectedShown.length === visible.length;
+  const selectedFixable = drafts.filter((d) => picked.has(d.id) && !d.archived_at && !isLocked(d)).length;
   const togglePick = (id: string, on: boolean) =>
     setPicked((s) => {
       const n = new Set(s);
@@ -296,8 +312,17 @@ export function SavedDrafts({ kind }: { kind: WorkspaceKind }) {
           sub="Every pin you made in this workspace. Search, filter, edit and export."
         />
         <div className="flex flex-wrap gap-3 text-sm">
+          {selectedFixable > 0 && (
+            <button
+              onClick={() => fixMany("selected")}
+              disabled={bulk?.running}
+              className="inline-flex items-center gap-2 rounded-md bg-white/[0.08] px-3.5 py-1.5 font-semibold text-white ring-1 ring-white/15 hover:bg-white/[0.14] disabled:opacity-45"
+            >
+              Fix selected ({selectedFixable})
+            </button>
+          )}
           <button
-            onClick={fixAll}
+            onClick={() => fixMany("all")}
             disabled={bulk?.running || !drafts.some((d) => !d.archived_at && !isLocked(d))}
             className="inline-flex items-center gap-2 rounded-md bg-gradient-to-r from-[#e60023] to-[#ff7a45] px-3.5 py-1.5 font-bold text-white shadow-[0_8px_20px_-10px_rgba(255,90,60,0.9)] hover:brightness-110 disabled:opacity-45"
           >
@@ -347,10 +372,15 @@ export function SavedDrafts({ kind }: { kind: WorkspaceKind }) {
           <label className="flex h-11 cursor-pointer items-center gap-2.5 rounded-[0.875rem] px-3 text-[13px] font-medium text-white/70 transition-colors hover:bg-white/[0.06] hover:text-white">
             <input type="checkbox" className="h-4 w-4" checked={filter.showArchived} onChange={(e) => set("showArchived", e.target.checked)} /> Include archived
           </label>
-          <div className="flex items-center gap-2 sm:ml-auto">
+          <div className="flex min-w-0 flex-1 items-center justify-end gap-2 sm:ml-auto sm:flex-none">
             {JSON.stringify(filter) !== JSON.stringify(EMPTY_FILTER) && (
               <button className="h-9 rounded-lg px-3 text-[13px] font-semibold text-[#ff8a6a] hover:bg-white/[0.06]" onClick={() => setFilter(EMPTY_FILTER)}>Clear filters</button>
             )}
+            <div className="min-w-0 max-w-48 flex-1 sm:w-48 sm:flex-none">
+              <Select label="Sort pins" value={sort} onChange={(v) => { setSort(v as LibrarySort); setShown(PAGE); }}>
+                {(Object.keys(SORT_LABELS) as LibrarySort[]).map((k) => <option key={k} value={k}>{SORT_LABELS[k]}</option>)}
+              </Select>
+            </div>
             <span className="rounded-full bg-white/[0.07] px-3 py-1 text-xs font-semibold text-white/70 ring-1 ring-white/10">{visible.length} shown</span>
           </div>
           </div>
@@ -390,9 +420,15 @@ export function SavedDrafts({ kind }: { kind: WorkspaceKind }) {
           ) : (
             <span className="text-white/85">
               <span className="font-bold text-emerald-300">{bulk.fixed} {bulk.fixed === 1 ? "pin" : "pins"} optimised</span>
-              {bulk.total - bulk.fixed > 0 && <>, {bulk.total - bulk.fixed} had nothing to fix</>}
+              {bulk.total - bulk.fixed - bulk.failed.length > 0 && <>, {bulk.total - bulk.fixed - bulk.failed.length} had nothing to fix</>}
+              {bulk.failed.length > 0 && <>, <span className="font-bold text-red-300">{bulk.failed.length} could not be saved</span></>}
               {" "}· average score {bulk.before} → <span className="font-bold text-white">{bulk.after}</span>. Scheduled, published and archived pins were left as they are. Open Details on a pin to see what changed.
             </span>
+          )}
+          {!bulk.running && bulk.failed.length > 0 && (
+            <button onClick={() => fixMany(bulk.scope, bulk.failed)} className="rounded-md bg-white/[0.08] px-2.5 py-1 text-xs font-semibold text-white ring-1 ring-white/15 hover:bg-white/[0.14]">
+              Retry {bulk.failed.length} failed
+            </button>
           )}
           {!bulk.running && <button onClick={() => setBulk(null)} className="ml-auto rounded-md px-2 py-1 text-xs font-semibold text-white/60 hover:bg-white/[0.08] hover:text-white">Dismiss</button>}
         </div>
@@ -406,7 +442,7 @@ export function SavedDrafts({ kind }: { kind: WorkspaceKind }) {
           const similar = dupes.get(d.id) ?? [];
           const locked = d.status === "scheduled" || d.status === "published";
           return (
-            <div key={d.id} className={d.archived_at ? "opacity-70" : ""}>
+            <div key={d.id} className={`min-w-0 ${d.archived_at ? "opacity-70" : ""}`}>
               <DraftEditor
                 key={d.updated_at}
                 index={i}
@@ -428,7 +464,7 @@ export function SavedDrafts({ kind }: { kind: WorkspaceKind }) {
                   <div className="flex flex-col gap-2">
                     <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
                       <label className="flex cursor-pointer items-center gap-1.5 rounded-full bg-white/[0.06] px-2 py-0.5 text-white/75 ring-1 ring-white/10 hover:bg-white/[0.12]">
-                        <input type="checkbox" className="h-3.5 w-3.5" checked={picked.has(d.id)} onChange={(e) => togglePick(d.id, e.target.checked)} aria-label={`Select “${d.title}” for export`} />
+                        <input type="checkbox" className="h-3.5 w-3.5" checked={picked.has(d.id)} onChange={(e) => togglePick(d.id, e.target.checked)} aria-label={`Select “${d.title}”`} />
                         Select
                       </label>
                       <span className={`rounded-full px-2 py-0.5 ${STATUS_PILL[d.status]}`}>{STATUS_LABELS[d.status]}</span>

@@ -59,3 +59,37 @@ export function libraryDuplicates(drafts: PinDraft[], threshold = 0.7): Map<stri
   }
   return out;
 }
+
+export type LibrarySort = "newest" | "oldest" | "updated" | "score_high" | "score_low" | "title" | "status";
+
+export const SORT_LABELS: Record<LibrarySort, string> = {
+  newest: "Newest first",
+  oldest: "Oldest first",
+  updated: "Recently edited",
+  score_high: "SEO score: high to low",
+  score_low: "SEO score: low to high",
+  title: "Title A to Z",
+  status: "Status",
+};
+
+const STATUS_ORDER: Record<DraftStatus, number> = { draft: 0, in_review: 1, approved: 2, scheduled: 3, published: 4 };
+
+/**
+ * Sorts a copy of the list. `scoreOf` is only called for the score sorts, once per pin.
+ * Ties keep the newest pin first, so the order is stable between renders.
+ */
+export function sortDrafts(drafts: PinDraft[], sort: LibrarySort, scoreOf: (d: PinDraft) => number = () => 0): PinDraft[] {
+  const time = (s: string | null | undefined) => (s ? new Date(s).getTime() || 0 : 0);
+  const newest = (a: PinDraft, b: PinDraft) => time(b.created_at) - time(a.created_at) || a.id.localeCompare(b.id);
+  const list = [...drafts];
+  if (sort === "score_high" || sort === "score_low") {
+    const scores = new Map(list.map((d) => [d.id, scoreOf(d)]));
+    const dir = sort === "score_high" ? -1 : 1;
+    return list.sort((a, b) => dir * (scores.get(a.id)! - scores.get(b.id)!) || newest(a, b));
+  }
+  if (sort === "oldest") return list.sort((a, b) => -newest(a, b));
+  if (sort === "updated") return list.sort((a, b) => time(b.updated_at) - time(a.updated_at) || newest(a, b));
+  if (sort === "title") return list.sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base" }) || newest(a, b));
+  if (sort === "status") return list.sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || newest(a, b));
+  return list.sort(newest);
+}

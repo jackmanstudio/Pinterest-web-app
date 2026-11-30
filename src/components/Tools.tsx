@@ -93,8 +93,8 @@ function LinkChecker() {
     <section className={card}>
       <h2 className="text-lg font-semibold">Destination link checker</h2>
       <p className="text-sm text-zinc-600">Checks the address, whether the page opens, redirects, and if the page title fits your pin.</p>
-      <input className={input} placeholder="https://your-site.com/post" value={url} onChange={(e) => setUrl(e.target.value)} />
-      <input className={input} placeholder="Pin title (optional, for the topic match)" value={title} onChange={(e) => setTitle(e.target.value)} />
+      <input aria-label="Link to check" className={input} placeholder="https://your-site.com/post" value={url} onChange={(e) => setUrl(e.target.value)} />
+      <input aria-label="Pin title (optional)" className={input} placeholder="Pin title (optional, for the topic match)" value={title} onChange={(e) => setTitle(e.target.value)} />
       <button onClick={run} disabled={busy || !url.trim()} className="self-start rounded-md bg-zinc-900 px-3 py-1.5 text-sm text-white disabled:opacity-40">
         {busy ? "Checking…" : "Check link"}
       </button>
@@ -152,7 +152,7 @@ function UtmBuilder({ drafts, apply, onApplied }: { drafts: PinDraft[]; apply: (
     <section className={card}>
       <h2 className="text-lg font-semibold">UTM link builder</h2>
       <p className="text-sm text-zinc-600">Adds tracking tags so Google Analytics shows which visits came from Pinterest. Existing parameters are kept.</p>
-      <input className={input} placeholder="https://your-site.com/post" value={url} onChange={(e) => setUrl(e.target.value)} />
+      <input aria-label="Page link to tag" className={input} placeholder="https://your-site.com/post" value={url} onChange={(e) => setUrl(e.target.value)} />
       <div className="grid grid-cols-2 gap-2">
         {field("source", "Source", "pinterest")}
         {field("medium", "Medium", "social")}
@@ -191,6 +191,7 @@ function CsvImport({ kind, categories, onImport }: { kind: WorkspaceKind; catego
         <input
           type="file"
           accept=".csv,text/csv"
+          aria-label="CSV file with pins"
           className="text-sm"
           onChange={async (e) => {
             setMsg(null);

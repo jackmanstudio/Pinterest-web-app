@@ -143,7 +143,7 @@ export function PinDesign({ store, workspaceId, brand, sampleTitle, onSaved }: P
           <div className="grid gap-4 sm:grid-cols-2">
             <Row label="Colour palette">
               <span className="relative flex items-center">
-                <select className="au-field h-11 w-full appearance-none truncate pl-4 pr-10 text-sm font-medium" value={t.palette} onChange={(e) => setT({ ...t, palette: e.target.value as PinTemplate["palette"] })}>
+                <select aria-label="Colour palette" className="au-field h-11 w-full appearance-none truncate pl-4 pr-10 text-sm font-medium" value={t.palette} onChange={(e) => setT({ ...t, palette: e.target.value as PinTemplate["palette"] })}>
                   {PALETTES.map((p) => (
                     <option key={p} value={p}>{PALETTE_LABELS[p]}</option>
                   ))}
@@ -175,7 +175,7 @@ export function PinDesign({ store, workspaceId, brand, sampleTitle, onSaved }: P
           </div>
 
           <Row label="Handle or website shown on the pin">
-            <input className="au-field h-11 w-full px-4 text-sm" maxLength={40} placeholder="@yourbrand or yoursite.com" value={t.handle} onChange={(e) => setT({ ...t, handle: e.target.value })} />
+            <input aria-label="Handle or website shown on the pin" className="au-field h-11 w-full px-4 text-sm" maxLength={40} placeholder="@yourbrand or yoursite.com" value={t.handle} onChange={(e) => setT({ ...t, handle: e.target.value })} />
           </Row>
 
           <Row label="Logo">

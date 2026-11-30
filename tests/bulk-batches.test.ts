@@ -19,11 +19,18 @@ describe("bulk keyword input", () => {
     expect(a.rows.map((r) => r.state)).toEqual(["valid", "duplicate", "too_short", "too_long", "valid"]);
     expect(a.rows.every((r) => r.state === "valid" || r.reason)).toBe(true);
   });
-  it("keeps keywords over the 50 limit visible with a reason", () => {
-    const a = analyzeKeywords(Array.from({ length: 55 }, (_, i) => `keyword ${i}`));
-    expect(a.valid).toBe(50);
+  it("keeps keywords over the 100 limit visible with a reason", () => {
+    const a = analyzeKeywords(Array.from({ length: 105 }, (_, i) => `keyword ${i}`));
+    expect(a.valid).toBe(100);
     expect(a.rows.filter((r) => r.state === "over_limit")).toHaveLength(5);
-    expect(a.rows[54].reason).toMatch(/next batch/);
+    expect(a.rows[104].reason).toMatch(/next batch/);
+  });
+  it("100 unique titles stay 100 keywords, in order, none skipped", () => {
+    const titles = Array.from({ length: 100 }, (_, i) => `Pin title number ${i + 1}`);
+    const a = analyzeKeywords(["", ...titles, "  ", titles[3]]);
+    expect(a.valid).toBe(100);
+    expect(a.keywords).toEqual(titles);
+    expect(a.duplicates).toBe(1);
   });
   it("reads keywords from a CSV with or without a header", () => {
     expect(keywordsFromCsv("keyword,notes\nchicken curry,x\n\"meal, prep\",y\n")).toEqual(["chicken curry", "meal, prep"]);
@@ -43,6 +50,12 @@ describe("pin quantity and workload", () => {
     expect(w.images).toBe(150);
     expect(w.textCalls).toBe(50);
     expect(w.estMinutes).toBeGreaterThan(0);
+  });
+  it("100 titles × 1 pin = exactly 100 pins and 100 images", () => {
+    const w = workload(100, 1);
+    expect(w.pins).toBe(100);
+    expect(w.images).toBe(100);
+    expect(w.textCalls).toBe(100);
   });
   it("an unsupported quantity gives no workload", () => {
     expect(workload(10, 7).pins).toBe(0);

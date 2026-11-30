@@ -246,7 +246,7 @@ export function Settings({ kind }: { kind: WorkspaceKind }) {
             if (newCat.trim()) addCategory();
           }}
         >
-          <input className={`${input} min-w-0 sm:flex-1`} placeholder={newParent ? "New sub-category" : "New category"} value={newCat} maxLength={80} onChange={(e) => setNewCat(e.target.value)} />
+          <input aria-label={newParent ? "New sub-category name" : "New category name"} className={`${input} min-w-0 sm:flex-1`} placeholder={newParent ? "New sub-category" : "New category"} value={newCat} maxLength={80} onChange={(e) => setNewCat(e.target.value)} />
           <select aria-label="Parent category" className="min-w-0 flex-1 rounded-md border border-zinc-300 px-2 text-sm sm:w-40 sm:flex-none" value={newParent} onChange={(e) => setNewParent(e.target.value)}>
             <option value="">Top level</option>
             {categories.filter((c) => !c.parent_id).map((c) => (

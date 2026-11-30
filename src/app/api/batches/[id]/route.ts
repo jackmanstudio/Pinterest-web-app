@@ -7,7 +7,7 @@ import { HttpError } from "@/lib/server/context";
 import { errorResponse } from "@/lib/server/errors";
 import { NEEDS_0018, ownedWorkspace } from "@/lib/server/owned";
 import { rateLimited } from "@/lib/server/rateLimit";
-import { isMissingTable } from "@/lib/supabase/compat";
+import { isBatchPositionLimit, isMissingTable, NEEDS_0020 } from "@/lib/supabase/compat";
 import { WorkspaceSlug } from "@/lib/workspaces/schema";
 
 const Id = z.string().uuid();
@@ -78,10 +78,17 @@ export async function PATCH(request: Request, { params }: RouteContext<"/api/bat
       analysis = analyzeKeywords(b.keywords);
       const rejected = analysis.rows.filter((r) => r.state !== "valid" && r.state !== "duplicate");
       if (!analysis.valid || rejected.length) return NextResponse.json({ error: rejected.length ? `${rejected.length} keyword(s) need fixing first.` : "Add at least one valid keyword.", analysis }, { status: 422 });
-      const del = await admin.from("keyword_batch_items").delete().eq("batch_id", id);
+      // Keep the old keywords so a failed save never leaves the batch empty.
+      const old = await admin.from("keyword_batch_items").select("position, keyword").eq("batch_id", id).eq("workspace_id", workspaceId);
+      if (old.error) throw new Error(old.error.message);
+      const del = await admin.from("keyword_batch_items").delete().eq("batch_id", id).eq("workspace_id", workspaceId);
       if (del.error) throw new Error(del.error.message);
       const ins = await admin.from("keyword_batch_items").insert(analysis.keywords.map((keyword, position) => ({ batch_id: id, workspace_id: workspaceId, position, keyword })));
-      if (ins.error) throw new Error(ins.error.message);
+      if (ins.error) {
+        if (old.data?.length) await admin.from("keyword_batch_items").insert(old.data.map((r) => ({ ...r, batch_id: id, workspace_id: workspaceId })));
+        if (isBatchPositionLimit(ins.error)) throw new HttpError(503, NEEDS_0020);
+        throw new Error(ins.error.message);
+      }
       patch.total_items = analysis.valid;
     }
     if (Object.keys(patch).length) {

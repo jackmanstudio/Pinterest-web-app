@@ -268,7 +268,7 @@ export function Autopilot({ kind }: { kind: WorkspaceKind }) {
         <section className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm">
           <h2 className="font-semibold">Idea queue {live && <span className="font-normal text-zinc-500">· {queued} waiting</span>}</h2>
           <p className="mt-1 text-xs text-zinc-500">One title or idea per line. Each one becomes a set of 5 pins, one per angle (in the Studio you choose 1 to 5).</p>
-          <textarea rows={4} disabled={!live || busy} className="mt-2 w-full rounded-md border border-zinc-300 px-3 py-2 text-sm disabled:opacity-60"
+          <textarea aria-label="Pin ideas, one per line" rows={4} disabled={!live || busy} className="mt-2 w-full rounded-md border border-zinc-300 px-3 py-2 text-sm disabled:opacity-60"
             placeholder={"One idea per line, e.g.\nAutumn trench coat outfits\nEasy weeknight dinners"}
             value={ideasText} onChange={(e) => setIdeasText(e.target.value)} />
           <button
