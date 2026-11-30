@@ -18,6 +18,7 @@ import { downloadImage } from "@/lib/client/download";
 import { pageContext, type PageInfo } from "@/lib/tools/pageExtract";
 import { PIN_STYLES, PIN_STYLE_KEYS, type PinStyle } from "@/lib/drafts/angles";
 import { WorkspaceError } from "./WorkspaceError";
+import { PinExport } from "./PinExport";
 
 /** "" → null (no link); a valid http(s) URL → itself; anything else → false. */
 function normalizeLink(raw: string): string | null | false {
@@ -76,6 +77,8 @@ export function Studio({ kind }: { kind: WorkspaceKind }) {
   const [customCount, setCustomCount] = useState(false);
   const [busy, setBusy] = useState<"idle" | "generating" | "saving" | "auto">("idle");
   const [auto, setAuto] = useState<AutoRun | null>(null);
+  /** Made pins ticked for "Download selected". */
+  const [autoPicked, setAutoPicked] = useState<Set<string>>(new Set());
   const [link, setLink] = useState("");
   const [error, setError] = useState<{ message: string; retryable: boolean } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -564,7 +567,20 @@ export function Studio({ kind }: { kind: WorkspaceKind }) {
           {auto.drafts.length > 0 ? (
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
               {auto.drafts.map((d) => (
-                <AutoPinCard key={d.id} store={store!} draft={d} design={auto.designs[d.id]} error={auto.imageErrors[d.id]} onRetry={() => retryImage(d)} disabled={busy !== "idle"} template={brand?.pin_template} startedAt={auto.imagesStartedAt} />
+                <div key={d.id} className="flex flex-col gap-1.5">
+                  <AutoPinCard store={store!} draft={d} design={auto.designs[d.id]} error={auto.imageErrors[d.id]} onRetry={() => retryImage(d)} disabled={busy !== "idle"} template={brand?.pin_template} startedAt={auto.imagesStartedAt} />
+                  {auto.phase === "done" && (
+                    <label className="flex cursor-pointer items-center gap-2 self-start text-xs text-zinc-600">
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4"
+                        checked={autoPicked.has(d.id)}
+                        onChange={(e) => setAutoPicked((s) => { const n = new Set(s); if (e.target.checked) n.add(d.id); else n.delete(d.id); return n; })}
+                      />
+                      Select for export
+                    </label>
+                  )}
+                </div>
               ))}
             </div>
           ) : (
@@ -576,6 +592,12 @@ export function Studio({ kind }: { kind: WorkspaceKind }) {
                 ))}
               </div>
             )
+          )}
+          {auto.phase === "done" && auto.drafts.length > 0 && (
+            <div className="rounded-xl border border-zinc-200 p-3">
+              <p className="mb-2 text-sm font-medium">Download these pins with full SEO data <span className="font-normal text-zinc-500">· CSV for spreadsheets, PDF report with images</span></p>
+              <PinExport kind={kind} allIds={auto.drafts.map((d) => d.id)} selectedIds={auto.drafts.filter((d) => autoPicked.has(d.id)).map((d) => d.id)} allLabel={`all ${auto.drafts.length}`} />
+            </div>
           )}
           {auto.phase === "done" && (
             <div className="flex flex-wrap gap-3">
