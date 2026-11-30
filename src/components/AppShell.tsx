@@ -42,7 +42,7 @@ function Icon({ name, className = "h-[18px] w-[18px]" }: { name: IconName; class
 interface Item { section: string; label: string; icon: IconName }
 const GROUPS: { title: string; items: Item[] }[] = [
   { title: "Create", items: [{ section: "", label: "Studio", icon: "spark" }, { section: "bulk", label: "Bulk keywords", icon: "grid" }, { section: "drafts", label: "Pin library", icon: "library" }, { section: "tools", label: "Tools", icon: "tools" }] },
-  { title: "Publish", items: [{ section: "publish", label: "Review & publish", icon: "check" }, { section: "calendar", label: "Calendar", icon: "calendar" }, { section: "boards", label: "Boards", icon: "boards" }, { section: "autopilot", label: "Autopilot", icon: "bolt" }] },
+  { title: "Publish", items: [{ section: "publish", label: "Review & publish", icon: "check" }, { section: "calendar", label: "Calendar", icon: "calendar" }, { section: "queue", label: "Queue & history", icon: "bolt" }, { section: "boards", label: "Boards", icon: "boards" }, { section: "autopilot", label: "Autopilot", icon: "bolt" }] },
   { title: "Insights", items: [{ section: "analytics", label: "Analytics", icon: "chart" }, { section: "usage", label: "Usage & cost", icon: "coin" }] },
   { title: "Setup", items: [{ section: "settings", label: "Brand & categories", icon: "brand" }, { section: "pinterest", label: "Pinterest", icon: "pin" }] },
 ];
