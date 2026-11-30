@@ -112,11 +112,12 @@ export const CONTENT_CATEGORIES: Record<string, string[]> = {
   Wedding: ["wedding", "bride", "bridal", "bridesmaid", "engagement", "groom", "nikah", "mehndi", "reception"],
   "Home Decor": ["decor", "living room", "bedroom", "interior", "sofa", "cozy", "home", "wall art", "shelf", "kitchen decor"],
   Printables: ["printable", "printables", "planner", "worksheet", "template", "checklist", "free download", "pdf"],
-  Fashion: ["outfit", "outfits", "fashion", "dress", "style", "wear", "coat", "jeans", "shoes", "abaya", "hijab", "street style"],
+  Fashion: ["outfit", "outfits", "fashion", "dress", "style", "wear", "coat", "jeans", "shoes", "abaya", "hijab", "street style", "sweater", "layering", "trench", "jacket", "boots"],
   "Recipes & Food": ["recipe", "recipes", "dinner", "lunch", "breakfast", "cake", "dessert", "baking", "meal", "food", "cook"],
   "Business Tips": ["business", "marketing", "entrepreneur", "income", "blog", "seo", "sales", "brand", "startup", "side hustle"],
   Travel: ["travel", "travel tips", "trip", "destination", "beach", "itinerary", "vacation", "hotel", "packing"],
-  Christmas: ["christmas", "christmas tree", "xmas", "holiday gift", "advent", "santa", "stocking"],
+  Christmas: ["christmas", "christmas tree", "xmas", "advent", "santa", "stocking"],
+  Gifts: ["gift", "gifts", "gift guide", "gift ideas", "holiday gift", "present", "presents", "stocking stuffers"],
   "Holidays & Seasonal": ["halloween", "thanksgiving", "easter", "eid", "ramadan", "valentine", "autumn", "fall", "summer", "spring", "winter"],
   Beauty: ["makeup", "skincare", "nails", "hair", "hairstyle", "beauty", "lipstick", "perfume"],
   "DIY & Crafts": ["diy", "craft", "crafts", "handmade", "sewing", "knit", "upcycle"],
@@ -129,12 +130,17 @@ export const CONTENT_CATEGORIES: Record<string, string[]> = {
 const norm = (s: string) => ` ${s.toLowerCase().replace(/[’']/g, "").replace(/[^a-z0-9]+/g, " ").trim()} `;
 
 /** Fallback category detection (no AI): counts keyword hints in the pin's text. */
+/** Season words describe *when*, not *what*: "Winter & Autumn Style" is a fashion board, not a holiday one. */
+const SEASON_WORDS = new Set(["autumn", "fall", "summer", "spring", "winter"]);
+/** "coats" also matches the hint "coat", "sweaters" matches "sweater". */
+const hasWord = (t: string, h: string) => t.includes(` ${h} `) || (!h.includes(" ") && (t.includes(` ${h}s `) || t.includes(` ${h}es `)));
+
 export function guessCategory(text: string): { category: string; score: number } {
   const t = norm(text);
   let best = { category: "General", score: 0 };
   for (const [category, hints] of Object.entries(CONTENT_CATEGORIES)) {
     let score = 0;
-    for (const h of hints) if (t.includes(` ${h} `)) score += h.includes(" ") ? 3 : 2;
+    for (const h of hints) if (hasWord(t, h)) score += SEASON_WORDS.has(h) ? 1 : h.includes(" ") ? 3 : 2;
     if (score > best.score) best = { category, score };
   }
   return best;
@@ -377,6 +383,8 @@ export const SAMPLE_BOARDS: Record<WorkspaceNiche, Board[]> = {
     { board_id: "demo-fa-4", name: "Shoes & Bags", description: "Sneakers, heels, handbags and accessories" },
     { board_id: "demo-fa-5", name: "Jewelry & Watches", description: "Necklaces, rings, earrings and watches" },
     { board_id: "demo-fa-6", name: "Winter & Autumn Style", description: "Coats, trench coats, sweaters and layering" },
+    { board_id: "demo-fa-7", name: "Makeup & Nails", description: "Lipstick shades, makeup looks, nail art and beauty tips" },
+    { board_id: "demo-fa-8", name: "Gift Ideas", description: "Gift guides for her and him, holiday and birthday presents" },
   ],
   macro: [
     { board_id: "demo-ma-1", name: "Home Decor Ideas", description: "Living room, bedroom and cozy home decor" },

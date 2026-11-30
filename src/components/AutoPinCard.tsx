@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import type { Store } from "@/lib/store";
 import type { PinDraft } from "@/lib/types";
+import { shownImageStatus } from "@/lib/drafts/imageState";
 import { SourceBadge } from "./DraftEditor";
 import { CopyButton, pinAsText } from "./CopyButton";
 import { downloadImage } from "@/lib/client/download";
@@ -62,7 +63,7 @@ export function AutoPinCard({ store, draft, error, disabled, onRetry, design, te
         {shown ? (
           // eslint-disable-next-line @next/next/no-img-element -- signed/data URLs, not optimisable
           <img src={shown} alt={draft.alt_text} className="h-full w-full object-cover" />
-        ) : error || draft.image_status === "failed" ? (
+        ) : error || shownImageStatus(draft) === "failed" ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 p-3 text-center text-xs text-red-700">
             <span role="alert">{error ?? "Image failed"}</span>
             <button onClick={onRetry} disabled={disabled} className="rounded border border-red-300 px-2 py-1 font-medium disabled:opacity-50">

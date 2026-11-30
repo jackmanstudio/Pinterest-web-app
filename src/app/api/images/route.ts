@@ -13,9 +13,17 @@ import { readTemplate } from "@/lib/brand/template";
 import type { CreativeBrief } from "@/lib/ai/image/brief";
 import { PhotoError, pagePhoto as fetchPagePhoto } from "@/lib/tools/pagePhoto";
 import { errorResponse } from "@/lib/server/errors";
+import { beforeDeadline, IMAGE_REQUEST_BUDGET_MS, imageStuck } from "@/lib/drafts/imageState";
 
-/** Room for a remake when the first image fails the quality check. */
-export const maxDuration = 120;
+const TOO_SLOW = () =>
+  new ProviderError("The image took too long (the free image service is busy). The pin text is saved; press Retry image in a minute.", 504, true);
+
+/**
+ * The free image API makes one image at a time, so a pin can wait in its queue. The route
+ * keeps its own budget (IMAGE_REQUEST_BUDGET_MS) well inside this limit, so it always
+ * answers and never leaves a pin stuck on "pending".
+ */
+export const maxDuration = 300;
 
 const Body = z.object({
   workspace: WorkspaceSlug,
@@ -73,7 +81,8 @@ export async function POST(request: Request) {
         .eq("id", draftId)
         .single();
       if (error || !draft) throw new HttpError(404, "Draft not found in this workspace");
-      if (draft.image_status === "pending") throw new HttpError(409, "An image is already being generated for this draft");
+      // A pending image older than a few minutes was cut off (closed tab, timeout): let it be made again.
+      if (draft.image_status === "pending" && !imageStuck(draft)) throw new HttpError(409, "An image is already being generated for this draft");
       prompt = draft.image_prompt;
       title = draft.title;
       angle = draft.angle;
@@ -122,13 +131,20 @@ export async function POST(request: Request) {
     let attempts = 0;
     let image: PinImage;
     let usedBrief: CreativeBrief | null = null;
-    if (pagePhotoRaw) image = await brandPinImage(pagePhotoRaw, title, art, { angle, others: looks.hashes });
+    // Hard stop: answer (and mark the pin failed) before the platform cuts the request off.
+    const hardStop = tStart + IMAGE_REQUEST_BUDGET_MS;
+    if (pagePhotoRaw) image = await beforeDeadline(brandPinImage(pagePhotoRaw, title, art, { angle, others: looks.hashes }), hardStop, TOO_SLOW);
     else
       // Brief → native-HD image → vision + measured checks → remake when defective (bounded).
-      ({ image, attempts, brief: usedBrief } = await makeAiPinImage({
-        provider, title, scene: prompt, kind: niche, angle, art, imageStyle, keyword, description, looks,
-        deadline: tStart + 100_000, beforeRetry: () => assertWithinBudget(ctx.ledger, true),
-      }));
+      ({ image, attempts, brief: usedBrief } = await beforeDeadline(
+        makeAiPinImage({
+          provider, title, scene: prompt, kind: niche, angle, art, imageStyle, keyword, description, looks,
+          // A remake only starts if it can finish well inside the budget.
+          deadline: tStart + 150_000, beforeRetry: () => assertWithinBudget(ctx.ledger, true),
+        }),
+        hardStop,
+        TOO_SLOW,
+      ));
     if (usedBrief) image = { ...image, design: { ...image.design, brief: briefSummary(usedBrief) } };
     const tImage = Date.now();
     let imagePath: string;

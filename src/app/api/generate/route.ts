@@ -2,7 +2,8 @@ import { rateLimited } from "@/lib/server/rateLimit";
 import { NextResponse } from "next/server";
 import { getTextProvider } from "@/lib/ai/text";
 import { ProviderError } from "@/lib/ai/text/types";
-import { findNearDuplicates } from "@/lib/drafts/distinctness";
+import { correctDraftSpelling } from "@/lib/drafts/spelling";
+import { distinctTitles, findNearDuplicates } from "@/lib/drafts/distinctness";
 import { tidyDrafts } from "@/lib/drafts/tidyTitle";
 import { fixDraftSpelling } from "@/lib/ai/text/glossary";
 import { cleanDrafts, draftsHaveStray } from "@/lib/ai/text/script";
@@ -73,15 +74,17 @@ export async function POST(request: Request) {
     }
     result = {
       ...result,
-      drafts: polishSeo(cleanDrafts(result.drafts, lang), {
+      drafts: distinctTitles(polishSeo(cleanDrafts(result.drafts, lang), {
         idea: parsed.data.idea,
         category: parsed.data.category,
         trendKeywords: parsed.data.trend_keywords,
         focusKeywords: parsed.data.brand.focus_keywords,
         language: lang,
-      }),
+      })),
     };
 
+    // A typo in the idea ("Marrage Hal") would otherwise be copied into every new title.
+    if (!lang || /^english$/i.test(lang.trim())) result = { ...result, drafts: result.drafts.map(correctDraftSpelling) };
     console.info(JSON.stringify({ event: "text_timing", provider: provider.name, pins: result.drafts.length, total_ms: Date.now() - started, output_tokens: tokens.output }));
     const cost = estimateTextCost(result.model, tokens.input, tokens.output);
     await ctx.ledger.record({ ...usageBase, model: result.model, input_tokens: tokens.input, output_tokens: tokens.output, est_cost_usd: cost, status: "ok", error: null });

@@ -1,3 +1,4 @@
+import { ideaAudience } from "@/lib/drafts/angles";
 import { detectEvents, seasonTiming, SEASON_EVENTS, type SeasonEvent } from "./seasonality";
 
 /**
@@ -87,8 +88,16 @@ const NICHES: Niche[] = [
     modifiers: ["on a budget", "elegant", "simple", "diy", "outdoor", "small", "for summer", "for winter"],
   },
   {
+    // Before travel: "holiday gift guide" is about gifts, not trips.
+    id: "gifts",
+    words: ["gift", "gifts", "gift guide", "gift ideas", "present", "presents", "stocking stuffers", "stocking stuffer", "secret santa", "wishlist"],
+    related: ["gift ideas", "christmas gift ideas", "gifts for her", "gifts for him", "gift guide", "stocking stuffers", "birthday gift ideas", "unique gift ideas"],
+    modifiers: ["for her", "for him", "under $50", "for mom", "for best friend", "last minute", "diy", "aesthetic"],
+  },
+  {
     id: "travel",
-    words: ["travel", "trip", "destination", "destinations", "vacation", "itinerary", "beach", "hotel", "packing", "holiday"],
+    // Not "holiday": in "holiday gift guide" or "holiday outfits" it means the festive season, not a trip.
+    words: ["travel", "trip", "destination", "destinations", "vacation", "itinerary", "beach", "hotel", "packing", "getaway"],
     related: ["travel tips", "travel destinations", "packing list", "travel itinerary", "bucket list travel", "weekend getaway", "travel outfits"],
     modifiers: ["on a budget", "for beginners", "with kids", "for couples", "solo", "in winter", "in summer", "checklist"],
   },
@@ -177,7 +186,7 @@ const EVENT_NICHES: Record<string, string[]> = {
   "mothers-day": ["fashion", "beauty", "home", "food"],
   "fathers-day": ["fashion", "tech", "food"],
 };
-const SEASONAL_NICHES = new Set(["fashion", "modest fashion", "beauty", "home", "food", "weddings", "travel", "parenting"]);
+const SEASONAL_NICHES = new Set(["fashion", "modest fashion", "beauty", "home", "food", "weddings", "travel", "parenting", "gifts"]);
 
 /** Modifiers that read naturally in front ("cozy small living room decor"), not after. */
 const FRONT = new Set(["modern", "cozy", "aesthetic", "minimalist", "diy", "casual", "classy", "elegant", "simple", "easy", "healthy", "quick", "natural", "vegetarian", "high protein", "30 minute", "15 minute", "one pot", "solo", "outdoor", "small", "indoor", "low maintenance", "daily", "free", "hidden", "2027", "printable"]);
@@ -199,6 +208,12 @@ export function buildKeywordPlan(input: KeywordPlanInput): KeywordPlan {
   const ideaTail = tail ? [`${primary} ${tail}`] : [];
   const nicheTails = (niche?.modifiers ?? [])
     .filter((m) => !mentions(input.idea, m))
+    // Never point a "for her" idea at men (or the other way round).
+    .filter((m) => {
+      const who = ideaAudience(input.idea);
+      const mWho = ideaAudience(m);
+      return !who || !mWho || who === mWho;
+    })
     .filter((m) => !/\b(spring|summer|fall|autumn|winter)\b/.test(m) || detectEvents(input.idea).length === 0 || mentions(input.idea, m.replace(/^(for|in)\s+/, "")))
     .filter((m) => !contentWords(m).some((w) => contentWords(primary).map(stem).includes(stem(w))))
     .filter((m) => !(FRONT.has(m) && VERB_LED.test(primary)))
@@ -209,7 +224,8 @@ export function buildKeywordPlan(input: KeywordPlanInput): KeywordPlan {
   const longTail = uniq([...ideaTail, ideasPhrase, ...nicheTails], [primary]).slice(0, 6);
 
   // Related evergreen searches: ones that share a word with the idea first.
-  const pool = niche?.related ?? [];
+  const who = ideaAudience(input.idea);
+  const pool = (niche?.related ?? []).filter((r) => !who || !ideaAudience(r) || ideaAudience(r) === who);
   const samePhrase = (r: string) => contentWords(r).map(stem).join(" ") === contentWords(primary).map(stem).join(" ");
   const related = uniq([...pool.filter((r) => overlaps(r, input.idea)), ...pool.filter((r) => !overlaps(r, input.idea))].filter((r) => !samePhrase(r)), [primary, ...longTail]).slice(0, 6);
 

@@ -83,9 +83,12 @@ export function Calendar({ kind }: { kind: WorkspaceKind }) {
       : view === "week"
         ? `Week of ${days[0].toLocaleDateString(undefined, { day: "numeric", month: "short" })}`
         : cursor.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
-  const ideas = seasonalIdeas(workspace?.niche ?? nicheFromSlug(kind), new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1), brand?.focus_keywords ?? []).slice(0, 6);
+  const ideas = seasonalIdeas(workspace?.niche ?? nicheFromSlug(kind), new Date(cursor.getFullYear(), cursor.getMonth(), 15), brand?.focus_keywords ?? []).slice(0, 6);
   const inRange = days.flatMap((d) => items.get(dayKey(d)) ?? []);
-  const count = (k: CalendarKind) => inRange.filter((i) => i.kind === k).length;
+  // Pins not scheduled yet have no publish date, so they are counted in full on every view
+  // (week and month used to show different numbers for the same pins).
+  const waiting = drafts.filter((d) => !d.archived_at && ["draft", "in_review", "approved"].includes(d.status)).length;
+  const count = (k: CalendarKind) => (k === "created" ? waiting : inRange.filter((i) => i.kind === k).length);
 
   return (
     <div className="flex flex-col gap-4">
@@ -110,7 +113,7 @@ export function Calendar({ kind }: { kind: WorkspaceKind }) {
         </label>
         <ul className="flex w-full flex-wrap gap-1.5 sm:ml-auto sm:w-auto" aria-label="In this range">
           {([["published", "published"], ["scheduled", "scheduled"], ["created", "not scheduled yet"]] as const).map(([k, label]) => (
-            <li key={k} className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.05] px-2.5 py-1 text-xs text-white/70 ring-1 ring-white/10" title={k === "created" ? "Draft, in review or approved" : undefined}>
+            <li key={k} className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.05] px-2.5 py-1 text-xs text-white/70 ring-1 ring-white/10" title={k === "created" ? "All pins waiting for a date (draft, in review or approved), whatever view you pick" : `In this ${view === "list" ? "month" : view}`}>
               <span className={`h-2 w-2 rounded-full ${KIND_DOT[k]}`} aria-hidden />
               <span className="font-semibold text-white tabular-nums">{count(k)}</span> {label}
             </li>
@@ -189,8 +192,8 @@ export function Calendar({ kind }: { kind: WorkspaceKind }) {
       </p>
 
       <section className="rounded-xl border border-zinc-200 bg-white p-4">
-        <h2 className="font-semibold">Plan ahead: ideas for {new Date(cursor.getFullYear(), cursor.getMonth() + 1, 1).toLocaleDateString(undefined, { month: "long" })}</h2>
-        <p className="text-xs text-zinc-500">Seasonal calendar ideas (evergreen suggestions, not live trend data). Pins are made only when you click.</p>
+        <h2 className="font-semibold">Seasonal ideas for {cursor.toLocaleDateString(undefined, { month: "long" })} and the weeks after</h2>
+        <p className="text-xs text-zinc-500">The same list as in Create pins: it changes only when the month changes (calendar suggestions, not live trend data). Pins are made only when you click.</p>
         <div className="mt-2 flex flex-wrap gap-2">
           {ideas.map((i) => (
             <Link key={i} href={`/w/${kind}?idea=${encodeURIComponent(i)}`} className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.05] px-3.5 py-1.5 text-[13px] font-medium text-white/85 ring-1 ring-white/12 transition hover:bg-white/[0.12] hover:text-white"><span aria-hidden className="text-[#ff9a7a]">+</span> {i}</Link>

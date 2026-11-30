@@ -1,4 +1,5 @@
 import { jaccard } from "@/lib/drafts/distinctness";
+import { anglePosition } from "@/lib/drafts/angles";
 import type { DraftStatus, PinDraft } from "@/lib/types";
 
 export interface LibraryFilter {
@@ -80,7 +81,9 @@ const STATUS_ORDER: Record<DraftStatus, number> = { draft: 0, in_review: 1, appr
  */
 export function sortDrafts(drafts: PinDraft[], sort: LibrarySort, scoreOf: (d: PinDraft) => number = () => 0): PinDraft[] {
   const time = (s: string | null | undefined) => (s ? new Date(s).getTime() || 0 : 0);
-  const newest = (a: PinDraft, b: PinDraft) => time(b.created_at) - time(a.created_at) || a.id.localeCompare(b.id);
+  // Pins of one set are saved together (same time): keep the order the Studio showed them in.
+  const inSet = (d: PinDraft) => anglePosition(d.angle ?? undefined) ?? 9;
+  const newest = (a: PinDraft, b: PinDraft) => time(b.created_at) - time(a.created_at) || inSet(a) - inSet(b) || a.id.localeCompare(b.id);
   const list = [...drafts];
   if (sort === "score_high" || sort === "score_low") {
     const scores = new Map(list.map((d) => [d.id, scoreOf(d)]));

@@ -17,7 +17,7 @@ export class DemoTextProvider implements TextProvider {
       source: "demo",
       provider: this.name,
       model: null,
-      drafts: !req.style || req.style === "mixed" ? PIN_ANGLES.map((a) => demoDraft(a.key, a.label, req)) : anglesFor(req.style).map((a) => styleDraft(a, req)),
+      drafts: !req.style || req.style === "mixed" ? PIN_ANGLES.map((a) => demoDraft(a.key, a.label, req)) : anglesFor(req.style, req.idea).map((a) => styleDraft(a, req)),
     };
   }
 }

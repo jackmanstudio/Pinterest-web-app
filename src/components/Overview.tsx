@@ -29,14 +29,15 @@ const accent = (i: number) => ACCENTS[i % ACCENTS.length];
 /** Loads the browser store in demo mode, so the Supabase client stays out of this page. */
 const loadStore = async (): Promise<Store> => (isSupabaseConfigured ? (await import("@/lib/store")).getStore() : (await import("@/lib/store/demo")).getDemoStore());
 
+/** Pin counts come straight from the database; the Autopilot state (a slower server call) is filled in afterwards. */
 async function loadRow(store: Store, workspace: Workspace): Promise<Row> {
   const [drafts, brand] = await Promise.all([store.listDrafts(workspace.id), store.getBrand(workspace.id)]);
-  let autopilot: Row["autopilot"] = "unavailable";
-  if (store.mode === "supabase") {
-    const r = await fetch(`/api/autopilot?workspace=${workspace.kind}`).then((x) => (x.ok ? x.json() : null)).catch(() => null);
-    if (r) autopilot = r.settings?.enabled ? "on" : "off";
-  }
-  return { kind: workspace.kind, workspace, health: workspaceHealth(drafts, brand), autopilot };
+  return { kind: workspace.kind, workspace, health: workspaceHealth(drafts, brand), autopilot: "unavailable" };
+}
+
+async function loadAutopilot(kind: string): Promise<Row["autopilot"]> {
+  const r = await fetch(`/api/autopilot?workspace=${kind}`).then((x) => (x.ok ? x.json() : null)).catch(() => null);
+  return r ? (r.settings?.enabled ? "on" : "off") : "unavailable";
 }
 
 /** Runs `fn` over `items` with at most `n` running at once (keeps big account lists gentle on the API). */
@@ -83,13 +84,22 @@ export function Overview() {
   const next = nextRaw && NEXT_PAGES[nextRaw] !== undefined ? nextRaw : null;
 
   useEffect(() => {
+    let cancelled = false;
     (async () => {
       const store = await loadStore();
       const list = await store.listWorkspaces();
-      return mapLimit(list, 4, (w) => loadRow(store, w));
-    })()
-      .then(setRows)
-      .catch((e: Error) => setErr(e.message));
+      // One failing account must not blank the totals of all the others.
+      const loaded = await mapLimit(list, 6, (w) => loadRow(store, w).catch(() => null));
+      if (cancelled) return;
+      const ok = loaded.filter((r): r is Row => r !== null);
+      setRows(ok);
+      if (ok.length < list.length) setErr(`${list.length - ok.length} account(s) could not be loaded. Reload the page to try again.`);
+      if (store.mode === "supabase")
+        for (const r of ok) loadAutopilot(r.kind).then((a) => !cancelled && setRows((all) => all?.map((x) => (x.kind === r.kind ? { ...x, autopilot: a } : x)) ?? all));
+    })().catch((e: Error) => !cancelled && setErr(e.message));
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -186,7 +196,7 @@ export function Overview() {
               <span className={`h-2 w-2 rounded-full ${st.dot}`} aria-hidden />
               {st.label}
             </p>
-            <p className="mt-3 text-4xl font-bold leading-none tracking-tight tabular-nums sm:text-5xl">{st.v ?? "–"}</p>
+            <p className="mt-3 text-4xl font-bold leading-none tracking-tight tabular-nums sm:text-5xl">{st.v ?? <span className="text-white/35" aria-label="Loading">…</span>}</p>
           </div>
         ))}
       </section>

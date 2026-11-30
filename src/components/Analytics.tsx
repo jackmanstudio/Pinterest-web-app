@@ -29,6 +29,24 @@ function Source({ s, sample }: { s: Snapshot<unknown>; sample: boolean }) {
   );
 }
 
+/**
+ * The 7 / 30 / 90 day buttons change what is shown, not only what the next refresh fetches:
+ * the stored data is cut to the chosen last N days and the totals are re-added from those days.
+ * Rates can't be re-added, so they are recomputed (engagement = engagements / impressions).
+ */
+export function lastDays(a: AccountAnalytics, days: number): { data: AccountAnalytics; covered: number } {
+  const daily = [...a.daily].sort((x, y) => x.date.localeCompare(y.date));
+  if (daily.length <= days) return { data: a, covered: daily.length };
+  const cut = daily.slice(-days);
+  const summary: Record<string, number> = {};
+  for (const k of Object.keys(a.summary)) {
+    if (k.endsWith("_RATE")) continue;
+    summary[k] = cut.reduce((n, d) => n + (d.metrics[k] ?? 0), 0);
+  }
+  if ("ENGAGEMENT_RATE" in a.summary && summary.IMPRESSION) summary.ENGAGEMENT_RATE = (summary.ENGAGEMENT ?? 0) / summary.IMPRESSION;
+  return { data: { summary, daily: cut }, covered: days };
+}
+
 function fmt(metric: string, v: number | undefined) {
   if (v === undefined) return "—";
   return metric.endsWith("_RATE") ? `${(v * 100).toFixed(1)}%` : compactNumber(v);
@@ -86,7 +104,9 @@ export function Analytics({ kind }: { kind: WorkspaceKind }) {
 
   const sample = preview && data.mode === "demo";
   const snaps = sample ? sampleSnapshots() : data.snapshots;
-  const account = snaps.account as Snapshot<AccountAnalytics> | undefined;
+  const accountAll = snaps.account as Snapshot<AccountAnalytics> | undefined;
+  const ranged = accountAll ? lastDays(accountAll.data, days) : null;
+  const account = accountAll && ranged ? { ...accountAll, data: ranged.data } : undefined;
   const top = snaps.top_pins as Snapshot<TopPin[]> | undefined;
   const published = snaps.published_pins as Snapshot<PublishedPinStats[]> | undefined;
   const trends = snaps.trends as Snapshot<TrendKeyword[]> | undefined;
@@ -100,7 +120,7 @@ export function Analytics({ kind }: { kind: WorkspaceKind }) {
         <div className="flex items-center gap-2">
           <div className="au-glass flex rounded-full p-0.5" role="group" aria-label="Date range">
             {([7, 30, 90] as const).map((d) => (
-              <button key={d} onClick={() => setDays(d)} className={`rounded-full px-3 py-1 text-[13px] font-semibold ${days === d ? "bg-[#fff] text-[#0b0912]" : "text-white/60 hover:text-white"}`}>{d} days</button>
+              <button key={d} type="button" aria-pressed={days === d} onClick={() => setDays(d)} className={`rounded-full px-3 py-1 text-[13px] font-semibold ${days === d ? "bg-[#fff] text-[#0b0912]" : "text-white/60 hover:text-white"}`}>{d} days</button>
             ))}
           </div>
           <button
@@ -133,6 +153,9 @@ export function Analytics({ kind }: { kind: WorkspaceKind }) {
         {account ? (
           <>
             <Source s={account} sample={sample} />
+            <p className="text-xs text-zinc-500">
+              Showing the last {Math.min(days, ranged?.covered ?? days)} days{ranged && ranged.covered < days ? ` (only ${ranged.covered} days are stored; press Refresh from Pinterest for ${days})` : ""}.
+            </p>
             <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
               {TILES.map((m) => (
                 <div key={m} className="rounded-lg border border-zinc-200 p-3">

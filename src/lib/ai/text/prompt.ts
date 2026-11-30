@@ -103,7 +103,7 @@ export const DRAFT_ONE_SYSTEM = DRAFTS_SYSTEM.replace(
 ).replace(/across the five|the five drafts|the five image prompts/g, (m) => (m === "the five image prompts" ? "the image prompts of the set" : m === "the five drafts" ? "the drafts of the set" : "across the set"));
 
 export function draftsUserPrompt(req: GenerateRequest, only?: number): string {
-  const all = anglesFor(req.style);
+  const all = anglesFor(req.style, req.idea);
   const angles =
     only === undefined
       ? all.map((a, i) => `${i + 1}. ${a.label}: ${a.brief}`).join("\n")

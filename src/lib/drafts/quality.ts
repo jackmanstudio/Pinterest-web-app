@@ -1,4 +1,5 @@
 import type { DraftContent } from "@/lib/types";
+import { checkSpelling, correctSpelling } from "./spelling";
 import { LIMITS } from "./validation";
 import { seasonTiming } from "@/lib/seo/seasonality";
 import { GENERIC_PHRASES, splitIdea } from "@/lib/seo/keywords";
@@ -53,7 +54,9 @@ const PENALTY: Record<Severity, number> = { ok: 0, info: 2, warning: 8, error: 2
  * Every point lost is tied to a message the user can act on. It checks text only:
  * it cannot see the image, so image/copy consistency still needs a human look.
  */
-export function reviewDraft(d: DraftContent, ctx: QualityContext = {}): QualityReport {
+export function reviewDraft(d: DraftContent, ctxIn: QualityContext = {}): QualityReport {
+  // A typo in the idea ("Jwellt") must not make the score ask for the typo in the title.
+  const ctx = ctxIn.idea ? { ...ctxIn, idea: correctSpelling(ctxIn.idea) } : ctxIn;
   const checks: QualityCheck[] = [];
   const add = (area: QualityCheck["area"], severity: Severity, id: string, message: string) => checks.push({ id, area, severity, message });
   const title = d.title.trim();
@@ -107,6 +110,11 @@ export function reviewDraft(d: DraftContent, ctx: QualityContext = {}): QualityR
   if (focus.length && !focus.some((k) => has(all, k))) add("SEO", "info", "focus", "None of your brand focus keywords is used; add one if it fits naturally.");
 
   // Proofreading
+  const typos = checkSpelling(`${title} ${desc} ${d.tags.join(", ")} ${d.alt_text}`).fixes;
+  if (typos.length) {
+    const uniq = typos.filter((f, i) => typos.findIndex((g) => g.wrong.toLowerCase() === f.wrong.toLowerCase()) === i);
+    add("Proofreading", "warning", "spelling", `Spelling: ${uniq.slice(0, 4).map((f) => `“${f.wrong}” → “${f.right}”`).join(", ")}. “Fix all issues” corrects it.`);
+  }
   const doubled = /\b(\w+)\s+\1\b/i.exec(`${title} ${desc}`);
   if (doubled) add("Proofreading", "warning", "double-word", `Repeated word: “${doubled[1]} ${doubled[1]}”.`);
   if (/ {2,}/.test(`${title} ${desc}`)) add("Proofreading", "info", "spaces", "Extra spaces found.");

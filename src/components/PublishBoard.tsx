@@ -1,5 +1,7 @@
 "use client";
 import { PageTitle } from "./PageTitle";
+import { useFreshDrafts } from "@/lib/client/useFreshDrafts";
+import { shownImageStatus } from "@/lib/drafts/imageState";
 import { useCallback, useEffect, useState } from "react";
 import type { Store } from "@/lib/store";
 import { STATUS_LABELS, type AuditEvent, type DraftStatus, type PinDraft, type WorkspaceKind } from "@/lib/types";
@@ -114,6 +116,7 @@ export function PublishBoard({ kind }: { kind: WorkspaceKind }) {
     };
   }, [store, workspace, kind]);
 
+  useFreshDrafts(store, workspace?.id, drafts, setDrafts);
   if (wsError) return <WorkspaceError error={wsError} />;
   if (!store || !workspace || !drafts) return <p className="text-zinc-500">Loading…</p>;
 
@@ -248,13 +251,20 @@ function PinCard({ kind, store, draft, pin, plan, onChanged, addBoard, canCreate
   const [runAt, setRunAt] = useState(() => localInputValue(new Date(Date.now() + 60 * 60_000)));
   const [log, setLog] = useState<AuditEvent[] | null>(null);
 
+  const [urlFailed, setUrlFailed] = useState(false);
   useEffect(() => {
     let cancelled = false;
-    store.imageUrl(draft).then((u) => !cancelled && setUrl(u)).catch(() => {});
+    // One quiet retry: a single slow storage reply used to leave the card on "No image".
+    store
+      .imageUrl(draft)
+      .catch(() => new Promise<string | null>((r) => setTimeout(r, 1500)).then(() => store.imageUrl(draft)))
+      .then((u) => !cancelled && (setUrl(u), setUrlFailed(false)))
+      .catch(() => !cancelled && setUrlFailed(true));
     return () => {
       cancelled = true;
     };
   }, [store, draft]);
+  const imgState = shownImageStatus(draft);
 
   const board = pin.boards.find((b) => b.board_id === boardId);
   const suggested = recommendBoard(pin.boards, { title: draft.title, tags: draft.tags, category: draft.idea });
@@ -349,7 +359,13 @@ function PinCard({ kind, store, draft, pin, plan, onChanged, addBoard, canCreate
           // eslint-disable-next-line @next/next/no-img-element -- signed/data URL
           <img src={url} alt={draft.alt_text} className="aspect-[2/3] w-20 flex-none rounded object-cover" />
         ) : (
-          <div className="flex aspect-[2/3] w-20 flex-none items-center justify-center rounded bg-zinc-100 text-center text-[10px] text-zinc-500">No image</div>
+          <Link
+            href={`/w/${kind}/drafts`}
+            title="Open the Pin library to make or retry this image"
+            className={`flex aspect-[2/3] w-20 flex-none items-center justify-center rounded bg-zinc-100 p-1 text-center text-[10px] ${imgState === "failed" ? "text-red-600" : "text-zinc-500"}`}
+          >
+            {urlFailed ? "Image didn't load. Reload the page." : imgState === "pending" ? "Image is being made…" : imgState === "failed" ? "Image failed. Retry in library" : "No image yet"}
+          </Link>
         )}
         <div className="flex min-w-0 flex-col gap-1">
           <span className={`self-start rounded px-1.5 py-0.5 text-xs font-semibold ${STATUS_TONE[draft.status]}`}>{STATUS_LABELS[draft.status]}</span>

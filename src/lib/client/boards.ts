@@ -8,6 +8,7 @@ import {
   type PinFacts,
 } from "@/lib/boards/automation";
 import type { Store } from "@/lib/store";
+import { detectCategory } from "@/lib/categories/taxonomy";
 import type { Category, PinDraft, WorkspaceKind, WorkspaceNiche } from "@/lib/types";
 
 export interface BoardSource {
@@ -97,7 +98,8 @@ export async function autoPlanBoards(store: Store, workspaceId: string, kind: Wo
 }
 
 /**
- * Pins saved without a category get the category the board picker chose,
+ * Pins saved without a category get a category: the one their own words point to, else the
+ * board picker's choice when it is confident,
  * when it is one of the workspace's own, so the library filter finds them.
  * Pins that already have a category, or are scheduled or published, are left alone.
  */
@@ -107,7 +109,12 @@ export async function fillCategories(store: Store, workspaceId: string, drafts: 
   let n = 0;
   for (const d of drafts) {
     if (d.category_id || d.status === "scheduled" || d.status === "published") continue;
-    const id = byName.get((byKey.get(d.id)?.category ?? "").toLowerCase());
+    const a = byKey.get(d.id);
+    // The words of the pin decide first. The AI's pick is only used when it is confident,
+    // so a pin with "no clear match" isn't quietly filed under an unrelated category.
+    const text = [d.idea, d.title, d.tags.join(" ")].filter(Boolean).join(" ");
+    const lexical = detectCategory(text, categories);
+    const id = lexical ? lexical.category.id : a && a.confidence >= 80 ? byName.get(a.category.toLowerCase()) : undefined;
     if (!id) continue;
     await store.updateDraft(workspaceId, d.id, { category_id: id }).then(() => n++).catch(() => {});
   }

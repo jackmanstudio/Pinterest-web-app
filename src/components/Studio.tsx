@@ -4,11 +4,12 @@ import { autoPlanBoards } from "@/lib/client/boards";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import type { BrandSettings, Category, DraftContent, GenerateResponse, PinDraft, WorkspaceKind } from "@/lib/types";
-import { detectCategory } from "@/lib/categories/taxonomy";
+import { detectCategory, TAXONOMY_40 } from "@/lib/categories/taxonomy";
+import { correctSpelling } from "@/lib/drafts/spelling";
 import type { DesignReport } from "@/lib/brand/check";
 import { LANGUAGES } from "@/lib/brand/languages";
 import { labelFromSlug } from "@/lib/types";
-import { generateDraftImage, runPool } from "@/lib/client/pinImages";
+import { AI_IMAGE_PARALLEL, generateDraftImage, runPool } from "@/lib/client/pinImages";
 import { DraftEditor, draftErrors, SourceBadge } from "./DraftEditor";
 import { useWorkspace } from "./useWorkspace";
 import { useTrendKeywords } from "@/lib/client/useTrendKeywords";
@@ -156,7 +157,26 @@ export function Studio({ kind }: { kind: WorkspaceKind }) {
     }
   }, [store, workspace]);
 
+  const ideaSpelling = useMemo(() => {
+    const fixed = correctSpelling(idea);
+    return fixed !== idea ? fixed : null;
+  }, [idea]);
   const detected = useMemo(() => (idea.trim().length >= 3 ? detectCategory(idea, categories) : null), [idea, categories]);
+  /** No match among this account's categories: the best fit from the full list, offered as a one-click add. */
+  const missing = useMemo(() => {
+    if (detected || idea.trim().length < 3) return null;
+    const all = TAXONOMY_40.filter((n) => !categories.some((c) => c.name.toLowerCase() === n.toLowerCase())).map((n) => ({ id: n, name: n, parent_id: null }));
+    return detectCategory(idea, all)?.category.name ?? null;
+  }, [detected, idea, categories]);
+  async function addMissing(name: string) {
+    if (!store || !workspace) return;
+    try {
+      const created = await store.addCategory(workspace.id, name);
+      setCategories((all) => [...all, created]);
+    } catch (e) {
+      setError({ message: (e as Error).message, retryable: false });
+    }
+  }
   const pathOf = (c: Category | undefined) => {
     if (!c) return undefined;
     const parent = c.parent_id ? categories.find((p) => p.id === c.parent_id) : null;
@@ -261,8 +281,8 @@ export function Studio({ kind }: { kind: WorkspaceKind }) {
       await runPool(
         saved,
         // Store sites often refuse several photo downloads at once: fetch page photos one at a time.
-        // AI images all start together (the image API handles parallel calls), so a batch takes about as long as one pin.
-        pagePhotos.length ? 1 : 5,
+        // The free image API makes one image at a time, so more parallel calls only queue and time out.
+        pagePhotos.length ? 1 : AI_IMAGE_PARALLEL,
         (d, i) => generateDraftImage(kind, store, d, pagePhotos.length ? { sourceImage: pagePhotos[i % pagePhotos.length], sourcePage: page?.url } : {}),
         (r) =>
           update({
@@ -429,6 +449,14 @@ export function Studio({ kind }: { kind: WorkspaceKind }) {
             {busy === "auto" ? "Making pins…" : `Make ${count} complete pin${count === 1 ? "" : "s"}`}
           </button>
         </form>
+        {ideaSpelling && (
+          <p className="mt-2 text-sm text-amber-200" role="status">
+            Spelling: did you mean “{ideaSpelling}”?{" "}
+            <button type="button" onClick={() => setIdea(ideaSpelling)} className="font-semibold text-[#ff9a7a] hover:underline">
+              Use this
+            </button>
+          </p>
+        )}
         <div className="mt-5 divide-y divide-white/[0.07] rounded-xl bg-white/[0.03] ring-1 ring-white/10">
           <OptRow label="How many pins" hint="Each pin gets its own angle, layout and colour story.">
             <Seg
@@ -470,7 +498,9 @@ export function Studio({ kind }: { kind: WorkspaceKind }) {
                     ? "Type a title and the best category is picked for you."
                     : detected
                       ? <>Detected: <strong className="text-white/85">{pathOf(detected.category)}</strong> (matched “{detected.matched.slice(0, 3).join("”, “")}”). <button type="button" className="font-semibold text-[#ff9a7a] hover:underline" onClick={() => { setCategoryId(detected.category.id); setCatMode("manual"); }}>Change</button></>
-                      : "No clear match; pins will be made without a category. Use Choose or Custom to set one."}
+                      : missing
+                        ? <>No match in this account&apos;s categories. Best fit: <strong className="text-white/85">{missing}</strong>. <button type="button" className="font-semibold text-[#ff9a7a] hover:underline" onClick={() => addMissing(missing)}>Add it and use it</button></>
+                        : "No clear match; pins will be made without a category (and none is guessed later). Use Choose or Custom to set one."}
                 </span>
               ) : undefined
             }
@@ -549,9 +579,8 @@ export function Studio({ kind }: { kind: WorkspaceKind }) {
             <span className="text-sm text-zinc-600">
               {auto.phase === "writing" && `Writing ${count} pin${count === 1 ? "" : "s"}…${language && !/^(english|roman)/i.test(language) ? " Pins in " + language + " can take 1–2 minutes." : ""}`}
               {auto.phase === "saving" && "Saving drafts…"}
-              {auto.phase === "images" && `Making images: ${auto.imagesDone} of ${auto.drafts.length} done…`}
-              {auto.phase === "done" &&
-                `Done. ${auto.drafts.filter((d) => d.image_status === "ready").length} of ${auto.drafts.length} pins have images, saved as drafts in ${labelFromSlug(kind)}.`}
+              {auto.phase === "images" && `Making images: ${auto.imagesDone} of ${auto.drafts.length} done… (about a minute each; they are made two at a time)`}
+              {auto.phase === "done" && <DoneLine drafts={auto.drafts} where={labelFromSlug(kind)} />}
               {auto.phase === "done" && auto.startedAt && auto.imagesStartedAt && auto.finishedAt && (
                 <span className="ml-1 text-zinc-500">
                   Took {Math.round((auto.finishedAt - auto.startedAt) / 1000)}s (text {Math.round((auto.imagesStartedAt - auto.startedAt) / 1000)}s, images {Math.round((auto.finishedAt - auto.imagesStartedAt) / 1000)}s).
@@ -742,5 +771,18 @@ function GlassSelect({ id, label, value, onChange, className = "", children }: {
       </select>
       <svg aria-hidden viewBox="0 0 24 24" className="pointer-events-none absolute right-3 h-4 w-4 text-white/55" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6" /></svg>
     </span>
+  );
+}
+
+/** The finish line tells the truth: "Done" only when every pin has its image. */
+function DoneLine({ drafts, where }: { drafts: PinDraft[]; where: string }) {
+  const ready = drafts.filter((d) => d.image_status === "ready").length;
+  const making = drafts.filter((d) => d.image_status === "pending").length;
+  if (ready === drafts.length) return <>Done. All {drafts.length} pins have images, saved as drafts in {where}.</>;
+  if (making > 0) return <>Still making {making} image{making === 1 ? "" : "s"}… {ready} of {drafts.length} ready.</>;
+  return (
+    <strong className="font-semibold text-red-700">
+      Not finished: {ready} of {drafts.length} pins have images. Press “Retry image” on the {drafts.length - ready === 1 ? "other pin" : `other ${drafts.length - ready}`}.
+    </strong>
   );
 }

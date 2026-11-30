@@ -174,7 +174,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <div className="mt-auto flex flex-col gap-3 px-3 pt-6">
         <div className="au-glass rounded-xl p-3">
           <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-white/55">System</p>
-          <StatusSummary dark />
+          <StatusSummary dark kind={kind} />
         </div>
         <div className="flex flex-col gap-0.5">
           {navLink("/account", "Account", "user", path === "/account")}
