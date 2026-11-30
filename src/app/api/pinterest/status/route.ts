@@ -15,7 +15,7 @@ export async function GET(request: Request) {
   try {
     const { ctx, repo, workspaceId } = await pinterestContext(kind);
     if (ctx.mode !== "supabase") throw new HttpError(503, "Supabase required");
-    const [info, boards, pins] = await Promise.all([
+    const [info, boards, pins, history, settings] = await Promise.all([
       repo.info(workspaceId),
       ctx.db.from("pinterest_boards").select("board_id, name, description, privacy, pin_count, synced_at").eq("workspace_id", workspaceId).order("name"),
       ctx.db
@@ -24,6 +24,14 @@ export async function GET(request: Request) {
         .eq("workspace_id", workspaceId)
         .order("pin_created_at", { ascending: false })
         .limit(60),
+      ctx.db
+        .from("audit_events")
+        .select("action, details, created_at")
+        .eq("workspace_id", workspaceId)
+        .in("action", ["pinterest_connected", "pinterest_reconnected", "pinterest_disconnected"])
+        .order("created_at", { ascending: false })
+        .limit(10),
+      ctx.db.from("board_settings").select("mode, manual_board_id").eq("workspace_id", workspaceId).maybeSingle(),
     ]);
     return NextResponse.json({
       config,
@@ -31,6 +39,8 @@ export async function GET(request: Request) {
       boards: boards.data ?? [],
       pins: pins.data ?? [],
       pin_total: pins.count ?? 0,
+      history: (history.data ?? []).map((h) => ({ action: h.action, at: h.created_at, username: (h.details as { username?: string } | null)?.username ?? null })),
+      default_board_id: settings.data?.mode === "manual" ? settings.data.manual_board_id : null,
     });
   } catch (err) {
     if (err instanceof HttpError) return NextResponse.json({ error: err.message }, { status: err.status });

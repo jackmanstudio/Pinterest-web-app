@@ -9,6 +9,8 @@ import type { PinterestEnv } from "./config";
 /** Connection details that are safe to send to the browser (no tokens). */
 export interface ConnectionInfo {
   environment: PinterestEnv;
+  /** Pinterest's id for the connected account (not secret). */
+  pinterest_user_id: string | null;
   username: string;
   account_type: string | null;
   profile_image: string | null;
@@ -30,7 +32,7 @@ export interface StoredConnection extends ConnectionInfo {
 }
 
 const SAFE_COLUMNS =
-  "environment, username, account_type, profile_image, scopes, status, access_expires_at, refresh_expires_at, sync_status, sync_error, last_synced_at, connected_at";
+  "environment, pinterest_user_id, username, account_type, profile_image, scopes, status, access_expires_at, refresh_expires_at, sync_status, sync_error, last_synced_at, connected_at";
 
 export function tokenExpiries(t: TokenResponse, now = Date.now()) {
   const access = new Date(now + t.expires_in * 1000).toISOString();
