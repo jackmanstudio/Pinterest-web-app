@@ -206,3 +206,27 @@ begin
   execute $q$select (regexp_match(command, 'https://[a-z0-9.-]+'))[1] from cron.job where jobname = 'pin-publish-due' limit 1$q$ into base;
   if base is not null then perform public.setup_cron_jobs(base); end if;
 end $$;
+
+-- Per-account publishing and writing defaults (Settings) ----------------------
+create table if not exists public.account_preferences (
+  workspace_id uuid primary key references public.workspaces (id) on delete cascade,
+  timezone text check (timezone is null or char_length(timezone) <= 64),
+  -- Default posting times (HH:MM, in `timezone`) and spacing for "schedule all".
+  publish_times text[] not null default '{09:00,13:00,19:00}' check (cardinality(publish_times) <= 12),
+  spacing_minutes integer not null default 60 check (spacing_minutes between 5 and 10080),
+  title_style text not null default 'natural' check (title_style in ('natural', 'how_to', 'list', 'question', 'benefit')),
+  description_style text not null default 'helpful' check (description_style in ('helpful', 'short', 'story', 'step_by_step')),
+  image_ratio text not null default '2:3' check (image_ratio in ('2:3')),
+  -- In-app notification kinds this account does NOT want.
+  muted_notifications text[] not null default '{}',
+  updated_at timestamptz not null default now()
+);
+alter table public.account_preferences enable row level security;
+drop policy if exists account_preferences_all on public.account_preferences;
+create policy account_preferences_all on public.account_preferences for all
+  using (public.owns_workspace(workspace_id)) with check (public.owns_workspace(workspace_id));
+drop trigger if exists account_preferences_touch on public.account_preferences;
+create trigger account_preferences_touch before update on public.account_preferences for each row execute function public.touch_updated_at();
+
+-- Board cover image from Pinterest (shown as a thumbnail).
+alter table public.pinterest_boards add column if not exists image_cover_url text check (image_cover_url is null or char_length(image_cover_url) <= 2048);

@@ -11,6 +11,8 @@ import { OwnerLedger } from "@/lib/autopilot/server";
 import { bestPinImage, brandArtFor } from "@/lib/brand/server";
 import { tidyDrafts } from "@/lib/drafts/tidyTitle";
 import { notify } from "@/lib/notifications/server";
+import { styleHint } from "@/lib/preferences";
+import { loadPreferences } from "@/lib/preferences/server";
 import { polishSeo } from "@/lib/seo/polish";
 import { log } from "@/lib/server/log";
 import { BRAND_BASE_COLUMNS, BRAND_V8_KEYS, isMissingColumn } from "@/lib/supabase/compat";
@@ -64,6 +66,8 @@ async function generateForItem(admin: SupabaseClient, batch: BatchRow, item: Bat
   const niche = isWorkspaceNiche(ws.data.kind as string) ? (ws.data.kind as "fashion" | "macro") : "macro";
   const ledger = new OwnerLedger(admin, batch.owner_id);
   const brand = await loadBrand(admin, item.workspace_id);
+  const prefs = await loadPreferences(admin, item.workspace_id).catch(() => null);
+  if (prefs) brand.voice = [brand.voice, styleHint(prefs)].filter(Boolean).join(" ");
 
   let drafts: { id: string; title: string; angle: string; image_prompt: string; image_status: string }[] = [];
   if (item.draft_ids.length) {

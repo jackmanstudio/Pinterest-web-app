@@ -2,7 +2,7 @@
 import { useState } from "react";
 import type { WorkspaceKind } from "@/lib/types";
 
-interface Board { board_id: string; name: string; description?: string | null; privacy: string | null; pin_count: number | null }
+interface Board { board_id: string; name: string; description?: string | null; privacy: string | null; pin_count: number | null; image_cover_url?: string | null }
 const btn = "rounded-md px-2.5 py-1 text-xs font-medium disabled:opacity-50";
 
 /**
@@ -72,6 +72,10 @@ export function BoardsManager({ kind, boards, defaultBoardId, canWrite, onChange
                 </form>
               ) : (
                 <>
+                  {b.image_cover_url && (
+                    // eslint-disable-next-line @next/next/no-img-element -- Pinterest CDN cover
+                    <img src={b.image_cover_url} alt="" className="h-24 w-full rounded bg-zinc-100 object-cover" loading="lazy" referrerPolicy="no-referrer" />
+                  )}
                   <p className="font-medium">{b.name}{defaultBoardId === b.board_id && <span className="ml-2 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">DEFAULT</span>}</p>
                   {b.description && <p className="line-clamp-2 text-xs text-zinc-600">{b.description}</p>}
                   <p className="text-xs text-zinc-500">{b.privacy === "SECRET" ? "Secret" : "Public"}{b.pin_count != null ? ` · ${b.pin_count} pins` : ""} · ID {b.board_id}</p>

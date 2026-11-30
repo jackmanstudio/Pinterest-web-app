@@ -18,6 +18,12 @@ export interface NewNotification {
 /** Adds an in-app notification. Never throws: a missed notification must not fail a publish. */
 export async function notify(admin: SupabaseClient, n: NewNotification): Promise<void> {
   try {
+    // Kinds the account muted in Settings are not added.
+    if (n.workspaceId) {
+      const pref = await admin.from("account_preferences").select("muted_notifications").eq("workspace_id", n.workspaceId).maybeSingle();
+      const muted = (pref.data?.muted_notifications as string[] | undefined) ?? [];
+      if (muted.includes(n.kind)) return;
+    }
     const { error } = await admin.from("notifications").insert({
       owner_id: n.ownerId,
       workspace_id: n.workspaceId ?? null,

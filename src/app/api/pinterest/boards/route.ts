@@ -1,3 +1,4 @@
+import { isMissingColumn } from "@/lib/supabase/compat";
 import { rateLimited } from "@/lib/server/rateLimit";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -85,6 +86,13 @@ export async function POST(request: Request) {
  * refresh=1 reads them fresh from Pinterest first (and saves them); otherwise
  * the last synced copy is returned.
  */
+const BOARD_COLUMNS = "board_id, name, description, privacy, pin_count, synced_at";
+/** Only https covers are kept (they are shown as images in the app). */
+function coverUrl(b: PinterestBoard): string | null {
+  const u = b.media?.image_cover_url;
+  return typeof u === "string" && /^https:\/\//.test(u) && u.length <= 1000 ? u : null;
+}
+
 export async function GET(request: Request) {
   const sp = new URL(request.url).searchParams;
   const ws = WorkspaceSlug.safeParse(sp.get("workspace"));
@@ -108,13 +116,19 @@ export async function GET(request: Request) {
       const token = await repo.accessToken(api, conn);
       const live = await api.paginate<PinterestBoard>(token, "/boards", 10, 250);
       const now = new Date().toISOString();
-      const rows = live.items.map((b) => ({ workspace_id: workspaceId, board_id: b.id, name: b.name, description: b.description ?? null, privacy: b.privacy ?? null, pin_count: b.pin_count ?? null, synced_at: now }));
+      const rows = live.items.map((b) => ({ workspace_id: workspaceId, board_id: b.id, name: b.name, description: b.description ?? null, privacy: b.privacy ?? null, pin_count: b.pin_count ?? null, image_cover_url: coverUrl(b), synced_at: now }));
       const admin = getAdminSupabase();
-      if (rows.length) await admin.from("pinterest_boards").upsert(rows, { onConflict: "workspace_id,board_id" });
+      if (rows.length) {
+        const up = await admin.from("pinterest_boards").upsert(rows, { onConflict: "workspace_id,board_id" });
+        // Before migration 0018 there is no cover column: save the rest.
+        if (isMissingColumn(up.error)) await admin.from("pinterest_boards").upsert(rows.map((r) => ({ ...r, image_cover_url: undefined })), { onConflict: "workspace_id,board_id" });
+      }
       if (!live.truncated) await admin.from("pinterest_boards").delete().eq("workspace_id", workspaceId).lt("synced_at", now);
     }
     if (ctx.mode !== "supabase") throw new HttpError(503, "Supabase required");
-    const { data, error } = await ctx.db.from("pinterest_boards").select("board_id, name, description, privacy, pin_count, synced_at").eq("workspace_id", workspaceId).order("name");
+    const sel = (cols: string) => ctx.db.from("pinterest_boards").select(cols).eq("workspace_id", workspaceId).order("name");
+    let { data, error } = await sel(`${BOARD_COLUMNS}, image_cover_url`);
+    if (isMissingColumn(error)) ({ data, error } = await sel(BOARD_COLUMNS));
     if (error) throw new Error(error.message);
     return NextResponse.json({ boards: data ?? [] });
   } catch (err) {

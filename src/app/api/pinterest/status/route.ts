@@ -1,3 +1,4 @@
+import { isMissingColumn } from "@/lib/supabase/compat";
 import { connection, NextResponse } from "next/server";
 import { checkPinterestConfig } from "@/lib/pinterest/config";
 import { pinterestContext } from "@/lib/pinterest/server";
@@ -17,7 +18,12 @@ export async function GET(request: Request) {
     if (ctx.mode !== "supabase") throw new HttpError(503, "Supabase required");
     const [info, boards, pins, history, settings] = await Promise.all([
       repo.info(workspaceId),
-      ctx.db.from("pinterest_boards").select("board_id, name, description, privacy, pin_count, synced_at").eq("workspace_id", workspaceId).order("name"),
+      ctx.db
+        .from("pinterest_boards")
+        .select("board_id, name, description, privacy, pin_count, synced_at, image_cover_url")
+        .eq("workspace_id", workspaceId)
+        .order("name")
+        .then(async (r) => (isMissingColumn(r.error) ? ctx.db.from("pinterest_boards").select("board_id, name, description, privacy, pin_count, synced_at").eq("workspace_id", workspaceId).order("name") : r)),
       ctx.db
         .from("pinterest_pins")
         .select("pin_id, board_id, title, description, link, alt_text, image_url, pin_created_at", { count: "exact" })

@@ -201,11 +201,12 @@ All endpoints check the Supabase session, the account's ownership (row-level sec
 | `POST /api/pins/generate` | Queue background generation for keywords (returns a batch id) |
 | `GET /api/pins`, `GET/PATCH/DELETE /api/pins/:id` | List, read, edit, delete pins |
 | `POST /api/pins/:id/{approve,reject,publish,schedule,reschedule,cancel,retry}` | Workflow actions (live ones need `confirm: true`) |
-| `POST /api/pins/bulk-schedule` | Schedule many approved pins, spaced out |
+| `POST /api/pins/bulk-schedule` | Schedule many approved pins, spaced out from `startAt`, or into the account's default posting times when `startAt` is left out |
 | `GET /api/publishing-queue`, `/api/publishing-history`, `/api/publishing-failures` | Queue views (`format=csv` on history) |
 | `POST /api/publishing-queue/pause`, `/resume` | Pause / resume an account's queue |
 | `GET/POST /api/batches`, `/api/batches/:id`, `/api/batches/:id/action` | Bulk batches |
 | `GET/POST /api/notifications` | List / mark read |
+| `GET/PUT /api/preferences` | Account defaults: time zone, posting times, spacing, title/description style, image size (2:3), muted notifications |
 | `POST /api/cron/{publish-due,generate,autopilot}` | Scheduler only (Vault secret or `CRON_SECRET`) |
 
 ### Pinterest app settings

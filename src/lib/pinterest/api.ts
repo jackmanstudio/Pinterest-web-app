@@ -51,6 +51,7 @@ export interface PinterestBoard {
   description?: string | null;
   privacy?: string;
   pin_count?: number;
+  media?: { image_cover_url?: string | null } | null;
 }
 
 export interface PinterestPin {

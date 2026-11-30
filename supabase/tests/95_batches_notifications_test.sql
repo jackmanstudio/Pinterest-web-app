@@ -95,3 +95,14 @@ select pg_temp.check(pg_temp.fails($$update notifications set title = 'hacked'$$
 select pg_temp.as_admin();
 
 select 'BATCH + NOTIFICATION TESTS PASSED';
+
+-- account preferences: owner only, values checked
+select pg_temp.act_as('00000000-0000-0000-0000-0000000000b1');
+insert into account_preferences (workspace_id, timezone, title_style) values ((select id from b_ws), 'Asia/Karachi', 'how_to');
+select pg_temp.check(pg_temp.fails($$update account_preferences set title_style = 'clickbait'$$), 'unknown title style refused');
+select pg_temp.check(pg_temp.fails($$update account_preferences set image_ratio = '16:9'$$), 'unsupported image ratio refused');
+select pg_temp.act_as('00000000-0000-0000-0000-0000000000b2');
+select pg_temp.check((select count(*) from account_preferences) = 0, 'other user cannot see preferences');
+select pg_temp.check(pg_temp.fails($$insert into account_preferences (workspace_id) values ((select id from b_ws))$$), 'other user cannot write preferences');
+select pg_temp.as_admin();
+select 'ACCOUNT PREFERENCES TESTS PASSED';

@@ -300,6 +300,78 @@ export function BulkKeywords({ kind }: { kind: WorkspaceKind }) {
     if (openId) await refreshDetail(openId);
   }
 
+  /** Runs one request per pin and reports the count; one failure doesn't stop the rest. */
+  async function eachPin(tag: string, ids: string[], run: (id: string) => Promise<unknown>, okText: (n: number) => string) {
+    if (!ids.length) return;
+    setBusy(tag);
+    setMsg(null);
+    let done = 0;
+    const failed: string[] = [];
+    for (const id of ids) {
+      try {
+        await run(id);
+        done++;
+      } catch (e) {
+        failed.push((e as Error).message);
+      }
+    }
+    setBusy(null);
+    setMsg(failed.length ? { ok: false, text: `${done} done, ${failed.length} failed: ${failed[0]}` } : { ok: true, text: okText(done) });
+    setPicked(new Set());
+    if (openId) await refreshDetail(openId);
+  }
+  const pickedIds = Array.from(picked).filter((id) => drafts.some((d) => d.id === id));
+  const approvable = (ids: string[]) => ids.filter((id) => { const d = drafts.find((x) => x.id === id); return d && (d.status === "draft" || d.status === "in_review") && pinProblems(d).length === 0; });
+  const approvedIds = drafts.filter((d) => d.status === "approved").map((d) => d.id);
+  const approve = (ids: string[]) =>
+    eachPin("approve", approvable(ids), (id) => api(`/api/pins/${id}/approve`, { method: "POST", body: JSON.stringify({ workspace: kind }) }), (n) => `${n} pins approved. Nothing is published until you schedule or publish them.`);
+  const remakeImages = (ids: string[]) =>
+    eachPin("images", ids, (id) => api("/api/images", { method: "POST", body: JSON.stringify({ workspace: kind, draftId: id }) }), (n) => `${n} images remade.`);
+  function deletePins(ids: string[]) {
+    const deletable = ids.filter((id) => ["draft", "in_review", "approved"].includes(drafts.find((d) => d.id === id)?.status ?? ""));
+    if (!deletable.length) return setMsg({ ok: false, text: "Only unscheduled, unpublished pins can be deleted." });
+    if (!window.confirm(`Delete ${deletable.length} pins? This can't be undone.`)) return;
+    void eachPin("delete", deletable, (id) => api(`/api/pins/${id}?workspace=${encodeURIComponent(kind)}`, { method: "DELETE" }), (n) => `${n} pins deleted.`);
+  }
+
+  // Scheduling approved pins into the account's default posting times (Settings).
+  const [boards, setBoards] = useState<{ board_id: string; name: string }[] | null>(null);
+  const [boardId, setBoardId] = useState("");
+  const [scheduling, setScheduling] = useState(false);
+  async function openScheduler() {
+    setScheduling(true);
+    if (boards) return;
+    try {
+      const r = await api<{ boards: { board_id: string; name: string }[] }>(`/api/pinterest/boards?workspace=${encodeURIComponent(kind)}`);
+      setBoards(r.boards);
+      if (r.boards[0]) setBoardId(r.boards[0].board_id);
+    } catch (e) {
+      setBoards([]);
+      setMsg({ ok: false, text: (e as Error).message });
+    }
+  }
+  async function scheduleApproved(ids: string[]) {
+    if (!boardId || !ids.length) return;
+    if (!window.confirm(`Schedule ${ids.length} approved pins to publish at your default posting times?`)) return;
+    setBusy("schedule");
+    setMsg(null);
+    try {
+      const r = await api<{ scheduled: number; failed: number; results: { ok: boolean; error?: string }[] }>("/api/pins/bulk-schedule", {
+        method: "POST",
+        body: JSON.stringify({ workspace: kind, pinIds: ids, boardId, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, confirm: true }),
+      });
+      const firstErr = r.results.find((x) => !x.ok)?.error;
+      setMsg(r.failed ? { ok: false, text: `${r.scheduled} scheduled, ${r.failed} failed${firstErr ? `: ${firstErr}` : ""}` } : { ok: true, text: `${r.scheduled} pins scheduled. See them in the calendar.` });
+      setScheduling(false);
+    } catch (e) {
+      const body = (e as { body?: { results?: { error?: string }[] } }).body;
+      setMsg({ ok: false, text: body?.results?.[0]?.error ?? (e as Error).message });
+    } finally {
+      setBusy(null);
+      if (openId) await refreshDetail(openId);
+    }
+  }
+
   const qtyOk = qty >= BATCH_LIMITS.minPins && qty <= BATCH_LIMITS.maxPins;
   const canSave = analysis.valid > 0 && blocking === 0 && qtyOk && !linkBad && !busy;
 
@@ -470,14 +542,52 @@ export function BulkKeywords({ kind }: { kind: WorkspaceKind }) {
                     <button className={`${btn} bg-zinc-900 text-white`} disabled={Boolean(busy) || readyDrafts.length === 0} onClick={() => submitForReview(readyDrafts.map((d) => d.id))}>
                       {busy === "submit" ? "Sending…" : `Send ${readyDrafts.length} ready pins for review`}
                     </button>
-                    {picked.size > 0 && (
-                      <button className={`${btn} border border-zinc-300`} disabled={Boolean(busy)} onClick={() => submitForReview(Array.from(picked).filter((id) => readyDrafts.some((d) => d.id === id)))}>
-                        Send {picked.size} selected
-                      </button>
-                    )}
+                    <button className={`${btn} border border-zinc-300`} disabled={Boolean(busy) || approvable(drafts.map((d) => d.id)).length === 0} onClick={() => approve(drafts.map((d) => d.id))}>
+                      {busy === "approve" ? "Approving…" : `Approve ${approvable(drafts.map((d) => d.id)).length} valid pins`}
+                    </button>
+                    <button className={`${btn} border border-zinc-300`} disabled={Boolean(busy) || approvedIds.length === 0} onClick={openScheduler}>
+                      Schedule {approvedIds.length} approved…
+                    </button>
+                    <button className={`${btn} border border-zinc-300`} onClick={() => setPicked(picked.size === drafts.length ? new Set() : new Set(drafts.map((d) => d.id)))}>
+                      {picked.size === drafts.length ? "Clear selection" : "Select all"}
+                    </button>
                     <Link href={`/w/${kind}/publish`} className={`${btn} border border-zinc-300`}>Approve & schedule →</Link>
                     <Link href={`/w/${kind}/drafts`} className={`${btn} border border-zinc-300`}>Edit in library →</Link>
                   </div>
+                  {pickedIds.length > 0 && (
+                    <div className="mt-3 flex flex-wrap items-center gap-2 rounded-md bg-zinc-50 p-2 text-sm">
+                      <span className="font-medium">{pickedIds.length} selected:</span>
+                      <button className={`${btn} border border-zinc-300 bg-white`} disabled={Boolean(busy)} onClick={() => submitForReview(pickedIds.filter((id) => readyDrafts.some((d) => d.id === id)))}>Send for review</button>
+                      <button className={`${btn} border border-zinc-300 bg-white`} disabled={Boolean(busy)} onClick={() => approve(pickedIds)}>{busy === "approve" ? "Approving…" : "Approve"}</button>
+                      <button className={`${btn} border border-zinc-300 bg-white`} disabled={Boolean(busy)} onClick={() => remakeImages(pickedIds)}>{busy === "images" ? "Making images…" : "Remake images"}</button>
+                      <button className={`${btn} border border-zinc-300 bg-white`} disabled={Boolean(busy) || !pickedIds.some((id) => approvedIds.includes(id))} onClick={openScheduler}>Schedule…</button>
+                      <button className={`${btn} border border-red-200 bg-white text-red-700`} disabled={Boolean(busy)} onClick={() => deletePins(pickedIds)}>{busy === "delete" ? "Deleting…" : "Delete"}</button>
+                    </div>
+                  )}
+                  {scheduling && (
+                    <div className="mt-3 flex flex-wrap items-end gap-2 rounded-md border border-zinc-200 p-3 text-sm">
+                      <label className="flex min-w-48 flex-col gap-1 font-medium text-zinc-700">
+                        Board
+                        <select className="rounded-md border border-zinc-300 px-2 py-2" value={boardId} onChange={(e) => setBoardId(e.target.value)} disabled={!boards?.length}>
+                          {boards === null && <option>Loading boards…</option>}
+                          {boards?.length === 0 && <option value="">No boards: connect the account first</option>}
+                          {boards?.map((b) => (
+                            <option key={b.board_id} value={b.board_id}>{b.name}</option>
+                          ))}
+                        </select>
+                      </label>
+                      {(() => {
+                        const ids = pickedIds.length ? pickedIds.filter((id) => approvedIds.includes(id)) : approvedIds;
+                        return (
+                          <button className={`${btn} bg-zinc-900 text-white`} disabled={Boolean(busy) || !boardId || ids.length === 0} onClick={() => scheduleApproved(ids)}>
+                            {busy === "schedule" ? "Scheduling…" : `Schedule ${ids.length} at my posting times`}
+                          </button>
+                        );
+                      })()}
+                      <button className={`${btn} border border-zinc-300`} onClick={() => setScheduling(false)}>Cancel</button>
+                      <p className="basis-full text-xs text-zinc-500">One pin per posting time from Settings → Publishing defaults, starting with the next free time. Only approved pins are scheduled.</p>
+                    </div>
+                  )}
                   <ul className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
                     {detail.drafts.map((d) => {
                       const problems = pinProblems(d);
