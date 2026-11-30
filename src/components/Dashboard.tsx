@@ -79,10 +79,12 @@ export function Dashboard() {
       setToday(now);
       setHello(h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening");
       if (store.mode === "demo") setName(demoDisplayName(getDemoUser()).split(" ")[0]);
-      else {
-        const p: { full_name?: unknown } = await fetch("/api/auth/profile").then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
-        if (!cancelled) setName(typeof p.full_name === "string" ? p.full_name.trim().split(" ")[0] : "");
-      }
+      else
+        // In the background: the pins must not wait for the greeting (it used to hold every number for seconds).
+        fetch("/api/auth/profile")
+          .then((r) => (r.ok ? r.json() : {}))
+          .then((p: { full_name?: unknown }) => !cancelled && setName(typeof p.full_name === "string" ? p.full_name.trim().split(" ")[0] : ""))
+          .catch(() => {});
       fetch("/api/usage").then((r) => (r.ok ? r.json() : null)).then((u) => !cancelled && setUsage(u)).catch(() => {});
       fetch("/api/status").then((r) => (r.ok ? r.json() : null)).then((s) => !cancelled && setStatus(s)).catch(() => {});
       try {
@@ -95,14 +97,16 @@ export function Dashboard() {
           list.map(async (w) => {
             const kind = w.kind;
             const [drafts, brand] = await Promise.all([store.listDrafts(w.id), store.getBrand(w.id)]);
-            let connected: boolean | null = null;
-            if (store.mode === "supabase") {
-              const s = await fetch(`/api/pinterest/status?workspace=${kind}`).then((r) => r.json()).catch(() => ({}));
-              connected = s.connection?.status === "active";
-            }
-            return { drafts, info: { kind, name: w.name, brand: Boolean(brand.brand_name?.trim() || brand.website_url?.trim()), connected } };
+            return { drafts, info: { kind, name: w.name, brand: Boolean(brand.brand_name?.trim() || brand.website_url?.trim()), connected: null as boolean | null } };
           }),
         );
+        // Pinterest connection status comes from the server and can be slow: it fills in afterwards.
+        if (store.mode === "supabase")
+          for (const w of list)
+            fetch(`/api/pinterest/status?workspace=${w.kind}`)
+              .then((r) => r.json())
+              .then((st) => !cancelled && setSpaces((all) => all.map((x) => (x.kind === w.kind ? { ...x, connected: st.connection?.status === "active" } : x))))
+              .catch(() => {});
         for (const { drafts, info } of loaded) {
           for (const d of drafts) if (!d.archived_at) all.push({ draft: d, kind: info.kind });
           ws.push(info);
@@ -150,7 +154,7 @@ export function Dashboard() {
 
   const count = (st: string) => view.filter((p) => p.draft.status === st).length;
   const week = sum(made.slice(-7));
-  const n = (v: number) => (pins ? v.toLocaleString() : "–");
+  const n = (v: number) => (pins ? v.toLocaleString() : "…");
   const glass = "au-glass rounded-2xl";
   const stats = [
     { label: "Live", v: count("published"), href: "analytics", dot: "bg-emerald-400", glow: "rgba(52,211,153,0.35)" },
@@ -316,7 +320,7 @@ export function Dashboard() {
           <div className="flex items-start justify-between">
             <div>
               <h2 className="text-[15px] font-semibold">Pins made, last 14 days</h2>
-              <p className="text-xs text-white/50">{week} in the last 7 days</p>
+              <p className="text-xs text-white/50">{pins ? `${week} in the last 7 days` : "Loading…"}</p>
             </div>
             <p className="font-[family-name:var(--font-display)] text-3xl font-bold tabular-nums">{n(sum(made))}</p>
           </div>
@@ -329,7 +333,7 @@ export function Dashboard() {
               <Link href={at("usage")} className="text-xs text-white/50 hover:text-white">Details</Link>
             </div>
             <p className="mt-2 font-[family-name:var(--font-display)] text-3xl font-bold tabular-nums">
-              ${spent.toFixed(2)} <span className="text-sm font-medium text-white/70">/ ${budget.toFixed(2)}</span>
+              {usage ? <>${spent.toFixed(2)} <span className="text-sm font-medium text-white/70">/ ${budget.toFixed(2)}</span></> : <span className="text-white/40">…</span>}
             </p>
             <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/10" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label="Budget used">
               <div className="h-full rounded-full bg-gradient-to-r from-[#e60023] to-[#ff9a5a]" style={{ width: `${Math.max(pct, 2)}%` }} />
@@ -343,6 +347,11 @@ export function Dashboard() {
               <Row label="Images" ok={status?.image.source === "ai"} on="Live" off={status?.image.source === "error" ? "Setup" : "Demo"} loading={!status} title={status?.image.provider} />
               <Row label="Pinterest" ok={status?.pinterest.configured === true} on="Ready" off="Not set" loading={!status} />
             </ul>
+            {status && !status.pinterest.configured && (
+              <Link href={noAccounts ? ADD : at("pinterest")} className="mt-2 block rounded-xl bg-amber-300/10 px-3 py-2 text-xs text-amber-100 ring-1 ring-amber-300/30 hover:bg-amber-300/15">
+                Pinterest keys are not on the server yet, so connecting, publishing, Analytics and Autopilot are off. See the steps →
+              </Link>
+            )}
           </div>
         </section>
       </div>
@@ -373,15 +382,15 @@ export function Dashboard() {
           <Link href={ADD} className={`${glass} relative flex flex-col items-center justify-center gap-2 overflow-hidden p-8 text-center sm:col-span-2`}>
             <div aria-hidden className="pointer-events-none absolute -top-16 left-1/2 h-40 w-40 -translate-x-1/2 rounded-full bg-[#ff7a45]/25 blur-3xl" />
             <span className="relative grid h-12 w-12 place-items-center rounded-2xl bg-gradient-to-br from-[#e60023] to-[#ff7a45] text-2xl font-bold text-white" aria-hidden>+</span>
-            <span className="relative text-lg font-semibold text-white">Add your first Pinterest account</span>
+            <span className="relative text-lg font-semibold text-white">Add your first account</span>
             <span className="relative max-w-sm text-sm text-white/60">Give it a name, connect Pinterest, and start making pins. Add as many accounts as you run.</span>
           </Link>
         )}
         {spaces.length > 0 && (
           <Link href="/overview?add=1" className={`${glass} flex min-h-[8.5rem] flex-col items-center justify-center gap-1.5 border border-dashed border-white/20 p-5 text-center text-white/70 transition hover:bg-white/[0.08] hover:text-white`}>
             <span className="grid h-10 w-10 place-items-center rounded-xl bg-white/[0.08] text-xl font-bold" aria-hidden>+</span>
-            <span className="text-sm font-semibold">Add a Pinterest account</span>
-            <span className="text-xs text-white/50">No limit on accounts</span>
+            <span className="text-sm font-semibold">Add another account</span>
+            <span className="text-xs text-white/50">Name it here, then connect it to Pinterest on the next page</span>
           </Link>
         )}
       </div>

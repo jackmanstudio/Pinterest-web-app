@@ -86,14 +86,43 @@ const STYLE_ANGLES: Record<Exclude<PinStyle, "mixed">, StyleAngle[]> = {
   ],
 };
 
-/** The five angles for a pin set. */
-export function anglesFor(style: PinStyle | undefined): readonly { key: string; label: string; brief: string; demo?: string }[] {
-  return !style || style === "mixed" ? PIN_ANGLES : STYLE_ANGLES[style];
+/** Who an idea is for, when it says so ("gift guide for her"). */
+export function ideaAudience(idea: string | undefined): "her" | "him" | null {
+  const t = ` ${(idea ?? "").toLowerCase().replace(/[^a-z']+/g, " ")} `;
+  const her = /\s(her|hers|she|women|womens|women's|woman|ladies|lady|girls?|girlfriend|wife|mom|mother|mum|sister|daughter|bride|grandma|aunt)\s/.test(t);
+  const him = /\s(him|his|he|men|mens|men's|man|guys?|boys?|boyfriend|husband|dad|father|brother|son|groom|grandpa|uncle)\s/.test(t);
+  return her && !him ? "her" : him && !her ? "him" : null;
+}
+
+/**
+ * Stand-ins for a gift angle that contradicts the idea (a "for him" pin in a "for her" set).
+ * Each takes the place (and so the layout) of the angle it replaces.
+ */
+const GIFT_STAND_INS = {
+  gift_him: { key: "gift_interest", label: "Gift guide: by interest", brief: "Gifts grouped by what she loves (the homebody, the beauty lover, the reader); every pick is for the person the idea names.", demo: "{Idea}: Gifts by Interest" },
+  gift_her: { key: "gift_hobby", label: "Gift guide: by hobby", brief: "Gifts grouped by what he loves (the cook, the gamer, the traveller); every pick is for the person the idea names.", demo: "{Idea}: Gifts by Hobby" },
+} as const;
+const STAND_IN_POSITION: Record<string, number> = { [GIFT_STAND_INS.gift_him.label]: 1, [GIFT_STAND_INS.gift_her.label]: 0 };
+
+/**
+ * The five angles for a pin set. With the idea given, an angle that contradicts it is
+ * swapped in place: "gift guide for her" never gets a "Gift guide: for him" pin.
+ */
+export function anglesFor(style: PinStyle | undefined, idea?: string): readonly { key: string; label: string; brief: string; demo?: string }[] {
+  if (!style || style === "mixed") return PIN_ANGLES;
+  const set = STYLE_ANGLES[style];
+  if (style !== "gift_guide") return set;
+  const who = ideaAudience(idea);
+  if (!who) return set;
+  const clash = who === "her" ? "gift_him" : "gift_her";
+  // Same order as before, so each pin keeps its layout and the library shows the Studio's order.
+  return set.map((a) => (a.key === clash ? GIFT_STAND_INS[clash] : a));
 }
 
 /** Position (0-4) of an angle label within its set, used to give each pin its own layout. */
 export function anglePosition(label: string | undefined): number | null {
   if (!label) return null;
+  if (label in STAND_IN_POSITION) return STAND_IN_POSITION[label];
   for (const set of [PIN_ANGLES, ...Object.values(STYLE_ANGLES)]) {
     const i = (set as readonly { label: string }[]).findIndex((a) => a.label === label);
     if (i >= 0) return i;

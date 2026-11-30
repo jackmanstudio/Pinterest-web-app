@@ -141,8 +141,12 @@ export class SupabaseStore implements Store {
   async getDraft(workspaceId: string, id: string): Promise<PinDraft> {
     return this.drafts((cols) => this.db.from("pin_drafts").select(cols).eq("workspace_id", workspaceId).eq("id", id).single()) as unknown as Promise<PinDraft>;
   }
-  async setImage(workspaceId: string, id: string): Promise<PinDraft> {
-    // The server route already wrote the image; just re-read the row.
+  async setImage(workspaceId: string, id: string, image?: Pick<PinDraft, "image_status" | "image_path" | "image_source">): Promise<PinDraft> {
+    // A request that was cut off leaves the row "pending": mark it failed so it can be retried.
+    if (image?.image_status === "failed") {
+      await this.db.from("pin_drafts").update({ image_status: "failed" }).eq("workspace_id", workspaceId).eq("id", id).eq("image_status", "pending");
+    }
+    // Otherwise the server route already wrote the image; just re-read the row.
     return this.getDraft(workspaceId, id);
   }
   async attachPhoto(workspaceId: string, id: string, jpeg: Blob) {
@@ -170,6 +174,29 @@ export class SupabaseStore implements Store {
     if (logo.startsWith("data:")) return logo;
     const { data, error } = await this.db.storage.from(IMAGE_BUCKET).createSignedUrl(logo, 60 * 60);
     return error ? null : data.signedUrl;
+  }
+  async storageUsage(workspaceId: string) {
+    const bucket = this.db.storage.from(IMAGE_BUCKET);
+    let files = 0;
+    let bytes = 0;
+    // Images sit in "<workspace>/" and uploaded photos in "<workspace>/<pin>/": two levels at most.
+    const walk = async (prefix: string, depth: number): Promise<void> => {
+      for (let offset = 0; ; offset += 1000) {
+        const { data, error } = await bucket.list(prefix, { limit: 1000, offset });
+        if (error) throw new Error(error.message);
+        for (const o of data ?? []) {
+          if (o.id === null) {
+            if (depth < 2) await walk(`${prefix}/${o.name}`, depth + 1);
+          } else {
+            files++;
+            bytes += Number((o.metadata as { size?: number } | null)?.size ?? 0);
+          }
+        }
+        if (!data || data.length < 1000) break;
+      }
+    };
+    await walk(workspaceId, 1);
+    return { files, bytes };
   }
   async imageUrl(draft: PinDraft, expiresInSeconds = 60 * 60) {
     if (draft.image_status !== "ready" || !draft.image_path) return null;

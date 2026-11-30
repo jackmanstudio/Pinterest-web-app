@@ -4,6 +4,7 @@ import type { Store } from "@/lib/store";
 import type { PinDraft, WorkspaceKind } from "@/lib/types";
 import { SourceBadge } from "./DraftEditor";
 import { generateDraftImage } from "@/lib/client/pinImages";
+import { shownImageStatus } from "@/lib/drafts/imageState";
 
 interface Props {
   kind: WorkspaceKind;
@@ -18,6 +19,7 @@ export function DraftImage({ kind, store, draft, promptDirty, onUpdated }: Props
   const [url, setUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const status = shownImageStatus(draft);
 
   useEffect(() => {
     let cancelled = false;
@@ -51,17 +53,19 @@ export function DraftImage({ kind, store, draft, promptDirty, onUpdated }: Props
           // eslint-disable-next-line @next/next/no-img-element -- signed/data URLs, not optimisable
           <img src={url} alt={draft.alt_text} loading="lazy" decoding="async" className="h-full w-full object-cover" />
         ) : (
-          <p className="absolute inset-0 grid place-items-center text-sm text-white/50">No image yet</p>
+          <p className="absolute inset-0 grid place-items-center px-3 text-center text-sm text-white/50">
+            {status === "pending" ? "Image is being made…" : status === "failed" ? "Image failed. Press Retry image." : "No image yet"}
+          </p>
         )}
       </div>
       {url && draft.image_source && <SourceBadge source={draft.image_source} what="image" />}
       <button
         onClick={generate}
-        disabled={busy || promptDirty}
+        disabled={busy || promptDirty || status === "pending"}
         className="rounded-xl border border-zinc-300 px-3 py-2 text-sm font-semibold hover:bg-zinc-50 disabled:opacity-50"
         title={promptDirty ? "Save your edits first so the image uses the latest prompt" : undefined}
       >
-        {busy ? "Generating image…" : url ? "Regenerate image" : "Generate image"}
+        {busy ? "Generating image…" : url ? "Regenerate image" : status === "failed" ? "Retry image" : "Generate image"}
       </button>
       {promptDirty && <p className="text-xs text-zinc-500">Save changes first to use the edited prompt.</p>}
       {error && (

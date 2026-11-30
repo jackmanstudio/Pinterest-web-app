@@ -1,5 +1,7 @@
 "use client";
 import { PageTitle } from "./PageTitle";
+import { useFreshDrafts } from "@/lib/client/useFreshDrafts";
+import { shownImageStatus } from "@/lib/drafts/imageState";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import type { BrandSettings, Category, DraftContent, DraftStatus, DraftVersion, PinDraft, WorkspaceKind } from "@/lib/types";
@@ -74,6 +76,8 @@ export function SavedDrafts({ kind }: { kind: WorkspaceKind }) {
       })
       .catch((e: Error) => setMsg({ id: "", text: e.message, ok: false }));
   }, [store, workspace]);
+
+  useFreshDrafts(store, workspace?.id, drafts, setDrafts);
 
   const childIds = (id: string) => categories.filter((c) => c.parent_id === id).map((c) => c.id);
   const visible = useMemo(() => {
@@ -460,7 +464,7 @@ export function SavedDrafts({ kind }: { kind: WorkspaceKind }) {
                 index={i}
                 draft={current}
                 source={d.source}
-                imageStatus={d.image_status}
+                imageStatus={shownImageStatus(d)}
                 quality={qualityCtx(d)}
                 fix={{
                   onFix: () => fixOne(d),

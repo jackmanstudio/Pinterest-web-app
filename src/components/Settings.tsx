@@ -7,7 +7,8 @@ import { labelFromSlug } from "@/lib/types";
 import { useWorkspace } from "./useWorkspace";
 import { PinDesign } from "./PinDesign";
 import { readTemplate } from "@/lib/brand/template";
-import { defaultCategories } from "@/lib/categories/taxonomy";
+import { defaultCategories, detectCategory, TAXONOMY_40 } from "@/lib/categories/taxonomy";
+import type { PinDraft } from "@/lib/types";
 
 import { LANGUAGES } from "@/lib/brand/languages";
 import { WorkspaceError } from "./WorkspaceError";
@@ -29,6 +30,7 @@ export function Settings({ kind }: { kind: WorkspaceKind }) {
   // Shown right under "Fill brand from my website", not at the bottom of the form.
   const [siteMsg, setSiteMsg] = useState<{ text: string; ok: boolean } | null>(null);
   const [designKey, setDesignKey] = useState(0);
+  const [pins, setPins] = useState<PinDraft[]>([]);
 
   useEffect(() => {
     if (!store || !workspace) return;
@@ -41,12 +43,34 @@ export function Settings({ kind }: { kind: WorkspaceKind }) {
         setDisplayName(workspace.name);
       })
       .catch((e: Error) => setMsg({ text: e.message, ok: false }));
+    store.listDrafts(workspace.id).then(setPins).catch(() => {});
   }, [store, workspace]);
 
   if (wsError) return <WorkspaceError error={wsError} />;
   if (!store || !workspace || !brand) return <p className="text-zinc-500">Loading settings…</p>;
 
   const input = "w-full rounded-md border border-zinc-300 px-3 py-2 text-sm";
+  const emptyBrand = (["brand_name", "voice", "audience"] as const).filter((k) => !brand[k].trim());
+  /** Categories your pins are about that this account doesn't have yet ("Makeup" for lipstick pins). */
+  const missing = (() => {
+    const have = new Set(categories.map((c) => c.name.toLowerCase()));
+    const pool = TAXONOMY_40.filter((n) => !have.has(n.toLowerCase())).map((n) => ({ id: n, name: n, parent_id: null }));
+    const counts = new Map<string, number>();
+    for (const d of pins) {
+      if (d.archived_at || (d.category_id && detectCategory(`${d.idea} ${d.title}`, categories))) continue;
+      const hit = detectCategory(`${d.idea} ${d.title} ${d.tags.join(" ")}`, pool);
+      if (hit) counts.set(hit.category.name, (counts.get(hit.category.name) ?? 0) + 1);
+    }
+    return [...counts].sort((a, b) => b[1] - a[1]).slice(0, 4);
+  })();
+  async function addSuggested(name: string) {
+    try {
+      const c = await store!.addCategory(workspace!.id, name);
+      setCategories((all) => [...all, c]);
+    } catch (e) {
+      setMsg({ text: (e as Error).message, ok: false });
+    }
+  }
   const field = (k: "brand_name" | "voice" | "audience" | "website_url", label: string, multiline = false) => (
     <label className="flex flex-col gap-1 text-sm font-medium text-zinc-700">
       {label}
@@ -162,6 +186,12 @@ export function Settings({ kind }: { kind: WorkspaceKind }) {
       </div>
       <section className="flex flex-col gap-3 rounded-xl border border-zinc-200 bg-white p-5 shadow-sm">
         <h2 className="text-[15px] font-semibold">Brand settings</h2>
+        {emptyBrand.length > 0 && (
+          <p className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="status">
+            {emptyBrand.map((k) => ({ brand_name: "Brand name", voice: "Brand voice", audience: "Target audience" })[k]).join(", ")} {emptyBrand.length === 1 ? "is" : "are"} empty, so pins are written in a general style.
+            Fill them below (or add your website and press “Fill brand from my website”), then Save.
+          </p>
+        )}
         <label className="flex flex-col gap-1 text-sm font-medium text-zinc-700">
           Account display name
           <input className={input} value={displayName} maxLength={40} onChange={(e) => setDisplayName(e.target.value)} />
@@ -211,6 +241,18 @@ export function Settings({ kind }: { kind: WorkspaceKind }) {
       <section className="flex flex-col gap-3 rounded-xl border border-zinc-200 bg-white p-5 shadow-sm">
         <h2 className="text-lg font-semibold">{labelFromSlug(kind)} categories</h2>
         {categories.length === 0 && <p className="text-sm text-zinc-600">No categories yet. Add the ones this workspace uses.</p>}
+        {missing.length > 0 && (
+          <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+            <p>Some of your pins have no fitting category here:</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {missing.map(([name, n]) => (
+                <button key={name} onClick={() => addSuggested(name)} className="rounded-full border border-amber-400 px-3 py-1 text-xs font-semibold hover:bg-amber-100">
+                  + Add “{name}” ({n} pin{n === 1 ? "" : "s"})
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <div className="flex items-center justify-between text-xs text-zinc-500">
           <span>{categories.filter((c) => !c.parent_id).length} categories · {categories.filter((c) => c.parent_id).length} sub-categories</span>
           <button onClick={restoreDefaults} className="underline hover:text-zinc-900">Add missing starter categories</button>

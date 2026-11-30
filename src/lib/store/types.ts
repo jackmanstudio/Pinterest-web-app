@@ -53,6 +53,8 @@ export interface Store {
   attachPhoto(workspaceId: string, id: string, jpeg: Blob): Promise<PinDraft>;
   /** A URL the browser can display for a draft's image (signed links last `expiresInSeconds`, default 1 hour). */
   imageUrl(draft: PinDraft, expiresInSeconds?: number): Promise<string | null>;
+  /** Pin images saved for one account (cloud storage only; demo storage lives in the browser). */
+  storageUsage?(workspaceId: string): Promise<{ files: number; bytes: number }>;
   /** Moves a draft through the approval workflow. Live actions need Supabase + Pinterest. */
   transition(workspaceId: string, id: string, action: WorkflowAction, opts?: TransitionOptions): Promise<PinDraft>;
   audit(workspaceId: string, draftId: string): Promise<AuditEvent[]>;

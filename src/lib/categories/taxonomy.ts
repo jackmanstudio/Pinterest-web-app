@@ -52,6 +52,9 @@ export function defaultCategories(kind: WorkspaceNiche): string[] {
   return kind === "macro" ? [...TAXONOMY_40] : TAXONOMY_40.slice(0, 10);
 }
 
+/** Hint words that fit many topics, so they only count half. */
+const GENERIC_HINTS = new Set(["look", "style", "styling", "trend", "aesthetic", "glow", "gold", "quiet"]);
+
 /** Extra words that point to each spec category (the name's own words count too). */
 const HINTS: Record<string, string[]> = {
   "Women's Fashion": ["women", "womens", "woman", "ladies", "dress", "dresses", "skirt", "blouse", "trench", "coat", "cardigan", "abaya"],
@@ -147,13 +150,18 @@ export function detectCategory(text: string, categories: Category[]): DetectedCa
     // Concept words are weaker than the category's own name and hint words.
     const words = new Set([...strong, ...conceptHints(c.name)]);
     const matched: string[] = [];
+    const seen = new Set<string>();
     let score = 0;
     for (const w of words) {
-      // "trend" also matches "trends", and "outfits" also matches "outfit".
+      // "trend" also matches "trends", and "outfits" also matches "outfit" (counted once: "look" and "looks" are one word).
+      const stemmed = w.endsWith("s") ? w.slice(0, -1) : w;
+      if (seen.has(stemmed)) continue;
       const forms = [w, w.endsWith("s") ? w.slice(0, -1) : `${w}s`];
       if (forms.some((f) => f.length > 2 && t.includes(` ${f} `))) {
+        seen.add(stemmed);
         matched.push(w);
-        score += (w.includes(" ") ? 3 : 2) - (strong.has(w) ? 0 : 1);
+        // Generic words ("look", "style", "ideas") point somewhere only weakly; "lipstick" says more than "looks".
+        score += (w.includes(" ") ? 3 : 2) - (strong.has(w) && !GENERIC_HINTS.has(stemmed) ? 0 : 1);
       }
     }
     // A sub-category's own name is a strong, specific signal.

@@ -66,7 +66,7 @@ export function TrendIdeas({ kind, niche, store, workspaceId, onPick }: Props) {
         {live ? (
           <span className="text-xs text-zinc-500">Pinterest Trends · {freshness(live.fetched_at)}</span>
         ) : (
-          <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[11px] text-white/50 ring-1 ring-white/10">Calendar suggestions, not live trend data</span>
+          <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[11px] text-white/50 ring-1 ring-white/10">Calendar suggestions for this month (same on every visit), not live trend data</span>
         )}
         {canFetch && (
           <button onClick={refresh} disabled={busy} className="ml-auto rounded-lg px-2.5 py-1 text-xs font-semibold text-[#ff9a7a] hover:bg-white/[0.06] disabled:opacity-50">

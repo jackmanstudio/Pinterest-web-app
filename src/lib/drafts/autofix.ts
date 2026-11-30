@@ -1,4 +1,5 @@
 import type { DraftContent } from "@/lib/types";
+import { correctDraftSpelling, correctSpelling } from "./spelling";
 import { LIMITS } from "./validation";
 import { reviewDraft, type QualityCheck, type QualityContext } from "./quality";
 import { ensureSeoTitle, mainKeyword, specificTail, tidyTitle } from "./tidyTitle";
@@ -125,11 +126,13 @@ export function normaliseLink(url?: string | null): string | null {
 }
 
 /** Applies every safe fix to one pin and re-scores it. */
-export function autoFixDraft(d: DraftContent, link: string | null | undefined, ctx: FixContext = {}): FixResult {
-  const before = reviewDraft(d, { ...ctx, link: link ?? null }).score;
+export function autoFixDraft(dIn: DraftContent, link: string | null | undefined, ctx: FixContext = {}): FixResult {
+  const before = reviewDraft(dIn, { ...ctx, link: link ?? null }).score;
   const changes: FixChange[] = [];
-  const idea = (ctx.idea ?? "").trim();
-  const english = LATIN.test(`${d.title} ${d.description}`);
+  // Spelling first ("Marrage Hal" → "Marriage Hall"), in the pin and in the idea the title is built from.
+  const idea = correctSpelling((ctx.idea ?? "").trim());
+  const english = LATIN.test(`${dIn.title} ${dIn.description}`);
+  const d = english ? correctDraftSpelling(dIn) : dIn;
   const banned = (ctx.bannedWords ?? []).filter(Boolean);
   const strip = [...(english ? CLAIMS : []), ...banned];
 
@@ -177,7 +180,8 @@ export function autoFixDraft(d: DraftContent, link: string | null | undefined, c
       else if (!whyTitle.length) whyTitle.push("cleaned up spelling, case and keyword");
     }
   }
-  if (title !== d.title) changes.push({ field: "Title", before: d.title, after: title, why: whyTitle.join("; ") || "tidied" });
+  if (d.title !== dIn.title) whyTitle.unshift("spelling corrected");
+  if (title !== dIn.title) changes.push({ field: "Title", before: dIn.title, after: title, why: whyTitle.join("; ") || "tidied" });
 
   // Description
   let desc = d.description.trim();
@@ -230,7 +234,8 @@ export function autoFixDraft(d: DraftContent, link: string | null | undefined, c
     whyDesc.push("ends with punctuation");
   }
   if (desc !== d0 && !whyDesc.length) whyDesc.push("tidied spacing and punctuation");
-  if (desc !== d.description) changes.push({ field: "Description", before: d.description, after: desc, why: whyDesc.join("; ") });
+  if (d.description !== dIn.description) whyDesc.unshift("spelling corrected");
+  if (desc !== dIn.description) changes.push({ field: "Description", before: dIn.description, after: desc, why: whyDesc.join("; ") || "tidied" });
 
   // Tags
   const seen = new Set<string>();
@@ -252,7 +257,8 @@ export function autoFixDraft(d: DraftContent, link: string | null | undefined, c
     tags = tags.slice(0, LIMITS.tags);
     whyTags.push(`kept the first ${LIMITS.tags}`);
   }
-  if (tags.join("|") !== d.tags.join("|")) changes.push({ field: "Tags", before: d.tags.join(", "), after: tags.join(", "), why: whyTags.join("; ") });
+  if (d.tags.join("|") !== dIn.tags.join("|")) whyTags.unshift("spelling corrected");
+  if (tags.join("|") !== dIn.tags.join("|")) changes.push({ field: "Tags", before: dIn.tags.join(", "), after: tags.join(", "), why: whyTags.join("; ") || "tidied" });
 
   // Alt text
   let alt = d.alt_text.trim().replace(/^(an?\s+)?(image|picture|photo) of\s+/i, "");
@@ -262,7 +268,7 @@ export function autoFixDraft(d: DraftContent, link: string | null | undefined, c
     if (better && better.length > alt.length) alt = better;
   }
   alt = cutAt(alt.charAt(0).toUpperCase() + alt.slice(1), LIMITS.alt_text);
-  if (alt !== d.alt_text) changes.push({ field: "Alt text", before: d.alt_text, after: alt, why: "describes what the image shows" });
+  if (alt !== dIn.alt_text) changes.push({ field: "Alt text", before: dIn.alt_text, after: alt, why: d.alt_text !== dIn.alt_text ? "spelling corrected" : "describes what the image shows" });
 
   // Link
   let nextLink = link ?? null;

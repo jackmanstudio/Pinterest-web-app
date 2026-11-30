@@ -120,7 +120,7 @@ export class CloudflareTextProvider implements TextProvider {
   async generateDrafts(req: GenerateRequest): Promise<GenerateResponse> {
     // Urdu, Arabic, Hindi etc. use several tokens per word: give them room so the JSON isn't cut off.
     const nonEnglish = Boolean(req.language && !/^english$/i.test(req.language) && !/^roman/i.test(req.language));
-    const angles = anglesFor(req.style);
+    const angles = anglesFor(req.style, req.idea);
     const n = Math.min(Math.max(req.count ?? angles.length, 1), angles.length);
     const one = async (i: number) => {
       const { out, usage } = await this.run(DRAFT_ONE_SYSTEM, draftsUserPrompt(req, i), OneDraftSchema, nonEnglish ? 1800 : 1100, 60_000);

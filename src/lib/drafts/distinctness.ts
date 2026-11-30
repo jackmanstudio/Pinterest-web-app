@@ -45,3 +45,42 @@ export function findNearDuplicates(drafts: DraftContent[]): DuplicatePair[] {
   }
   return pairs;
 }
+
+/** A short hook for each angle, used when two pins of a set come back with the same title. */
+const ANGLE_HOOKS: Record<string, string[]> = {
+  "How-to / tutorial": ["Step by Step", "How to Get the Look"],
+  "List / roundup": ["Top Picks", "Ideas to Try"],
+  "Inspiration / mood": ["Inspiration", "Looks to Love"],
+  "Problem → solution": ["Easy Fixes", "Simple Solutions"],
+  "Seasonal / timely": ["This Season", "Ideas for Right Now"],
+  "Gift guide: for her": ["Gifts She'll Love", "Thoughtful Picks for Her"],
+  "Gift guide: for him": ["Gifts He'll Love", "Practical Picks for Him"],
+  "Gift guide: under a budget": ["Affordable Picks", "Budget-Friendly Ideas"],
+  "Gift guide: last-minute": ["Last-Minute Picks", "Quick Gift Ideas"],
+  "Gift guide: by occasion": ["Gifts for Every Occasion", "Picks by Occasion"],
+  "Gift guide: by interest": ["Gifts by Interest", "Picks for Every Personality"],
+  "Gift guide: by hobby": ["Gifts by Hobby", "Picks for Every Hobby"],
+};
+const FALLBACK_HOOKS = ["Fresh Ideas", "Our Picks", "Ideas to Save", "More Ideas"];
+const normTitle = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/**
+ * Pins of a set are written in parallel, so two can come back with the same title.
+ * A repeat keeps its keyword lead ("Holiday Gift Guide for Her:") and gets a hook from its
+ * own angle instead, so every pin in the set has its own title.
+ */
+export function distinctTitles<T extends { title: string; angle?: string | null }>(drafts: T[]): T[] {
+  const seen: string[] = [];
+  return drafts.map((d) => {
+    const clash = (t: string) => seen.some((s) => s === normTitle(t) || jaccard(s, t) >= 0.85);
+    if (!clash(d.title)) {
+      seen.push(normTitle(d.title));
+      return d;
+    }
+    const lead = d.title.includes(":") ? d.title.slice(0, d.title.indexOf(":")).trim() : d.title.trim();
+    const hooks = [...(ANGLE_HOOKS[d.angle ?? ""] ?? []), ...FALLBACK_HOOKS];
+    const title = hooks.map((h) => `${lead}: ${h}`.slice(0, 100)).find((t) => !clash(t)) ?? d.title;
+    seen.push(normTitle(title));
+    return { ...d, title };
+  });
+}
