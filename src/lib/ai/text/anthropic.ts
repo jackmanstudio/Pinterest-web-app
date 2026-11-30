@@ -4,7 +4,7 @@ import { DraftSetSchema } from "@/lib/drafts/validation";
 import type { GenerateRequest, GenerateResponse } from "@/lib/types";
 import { ProviderError, type BrandOutput, type BoardsOutput, type InsightsInput, type InsightsOutput, type PhotoPinsOutput, type TextProvider } from "./types";
 
-import { BRAND_SYSTEM, BrandAnalysisSchema, brandUserPrompt, BOARDS_SYSTEM, DRAFTS_SYSTEM as SYSTEM, INSIGHTS_SYSTEM, InsightsSchema, boardsUserPrompt, draftsUserPrompt, insightsUserPrompt, PHOTO_SYSTEM, PhotoPinSetSchema, photoUserPrompt, type BoardsPromptInput, type PhotoPinsInput } from "./prompt";
+import { BRAND_SYSTEM, BrandAnalysisSchema, brandUserPrompt, BOARDS_SYSTEM, DRAFTS_SYSTEM as SYSTEM, INSIGHTS_SYSTEM, InsightsSchema, boardsUserPrompt, draftsUserPrompt, insightsUserPrompt, PHOTO_SYSTEM, PhotoPinSetSchema, photoUserPrompt, type BoardsPromptInput, type PhotoPinsInput, FIX_COPY_SYSTEM, FixCopySchema, fixCopyUserPrompt, type FixCopyInput } from "./prompt";
 import { AiAssignmentSetSchema } from "@/lib/boards/automation";
 
 export class AnthropicTextProvider implements TextProvider {
@@ -175,6 +175,28 @@ export class AnthropicTextProvider implements TextProvider {
       if (err instanceof Anthropic.APIError) {
         throw new ProviderError(`The AI provider returned an error (${err.status ?? "network"}). Please retry.`, 502, true);
       }
+      throw err;
+    }
+  }
+
+  async fixCopy(input: FixCopyInput) {
+    try {
+      const response = await this.client.beta.messages.parse({
+        model: this.model,
+        max_tokens: 4000,
+        system: FIX_COPY_SYSTEM,
+        messages: [{ role: "user", content: fixCopyUserPrompt(input) }],
+        output_config: { effort: "low", format: betaZodOutputFormat(FixCopySchema) },
+        betas: ["server-side-fallback-2026-07-01"],
+        fallbacks: "default",
+      });
+      if (response.stop_reason === "refusal") throw new ProviderError("The AI provider declined this request.", 422);
+      if (!response.parsed_output) throw new ProviderError("The AI fix was incomplete. Please retry.", 502, true);
+      return { pin: response.parsed_output, model: response.model, usage: { input_tokens: response.usage.input_tokens, output_tokens: response.usage.output_tokens } };
+    } catch (err) {
+      if (err instanceof ProviderError) throw err;
+      if (err instanceof Anthropic.RateLimitError) throw new ProviderError("The AI provider is rate limiting requests. Retry shortly.", 429, true);
+      if (err instanceof Anthropic.APIError) throw new ProviderError(`The AI provider returned an error (${err.status ?? "network"}).`, 502, true);
       throw err;
     }
   }
