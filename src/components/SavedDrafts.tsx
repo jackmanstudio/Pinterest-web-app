@@ -5,15 +5,15 @@ import Link from "next/link";
 import type { BrandSettings, Category, DraftContent, DraftStatus, DraftVersion, PinDraft, WorkspaceKind } from "@/lib/types";
 import { STATUS_LABELS } from "@/lib/types";
 import { EMPTY_FILTER, filterDrafts, libraryDuplicates, type LibraryFilter } from "@/lib/library/filter";
-import { draftsToCsv } from "@/lib/tools/csv";
 import { DraftEditor, draftErrors } from "./DraftEditor";
 import { DraftImage } from "./DraftImage";
 import { useWorkspace } from "./useWorkspace";
 import { useTrendKeywords } from "@/lib/client/useTrendKeywords";
-import { downloadFile, downloadImage as saveImage } from "@/lib/client/download";
+import { downloadImage as saveImage } from "@/lib/client/download";
 import { autoFixDraft, type FixContext, type FixResult } from "@/lib/drafts/autofix";
 import { reviewDraft } from "@/lib/drafts/quality";
 import { WorkspaceError } from "./WorkspaceError";
+import { PinExport } from "./PinExport";
 
 const pick = (d: PinDraft): DraftContent => ({
   angle: d.angle, concept: d.concept, title: d.title, description: d.description, tags: d.tags, alt_text: d.alt_text, image_prompt: d.image_prompt,
@@ -57,6 +57,8 @@ export function SavedDrafts({ kind }: { kind: WorkspaceKind }) {
   /** Last automatic fix per pin, with the text it replaced (for Undo). */
   const [fixes, setFixes] = useState<Record<string, { result: FixResult; prev: DraftContent & { link: string | null } }>>({});
   const [bulk, setBulk] = useState<{ running: boolean; done: number; total: number; fixed: number; before: number; after: number } | null>(null);
+  /** Pins ticked for "Download selected". */
+  const [picked, setPicked] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     if (!store || !workspace) return;
@@ -272,6 +274,16 @@ export function SavedDrafts({ kind }: { kind: WorkspaceKind }) {
   const menu = "rounded-lg px-3 py-2 text-left text-[13px] font-medium text-white/85 hover:bg-white/[0.08] disabled:opacity-40";
   const btn = "rounded-lg bg-white/[0.06] px-2.5 py-1 text-[13px] font-medium text-white/80 ring-1 ring-white/10 hover:bg-white/[0.12] hover:text-white disabled:opacity-40";
   const archivedCount = drafts.filter((d) => d.archived_at).length;
+  const filtered = JSON.stringify(filter) !== JSON.stringify(EMPTY_FILTER);
+  const selectedShown = visible.filter((d) => picked.has(d.id)).map((d) => d.id);
+  const allShownPicked = visible.length > 0 && selectedShown.length === visible.length;
+  const togglePick = (id: string, on: boolean) =>
+    setPicked((s) => {
+      const n = new Set(s);
+      if (on) n.add(id);
+      else n.delete(id);
+      return n;
+    });
 
   return (
     <div className="flex flex-col gap-4">
@@ -291,9 +303,6 @@ export function SavedDrafts({ kind }: { kind: WorkspaceKind }) {
           >
             <svg aria-hidden viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="m15 4 5 5L9 20H4v-5z" /><path d="m13 6 5 5" /></svg>
             {bulk?.running ? `Fixing ${bulk.done}/${bulk.total}…` : "Fix all pins"}
-          </button>
-          <button onClick={() => downloadFile(`${kind}-pins.csv`, draftsToCsv(visible, catName))} disabled={!visible.length} className="rounded-md border border-zinc-300 px-3 py-1.5 hover:bg-zinc-50 disabled:opacity-40">
-            Export {visible.length} to CSV
           </button>
           <Link href={`/w/${kind}/tools#import`} className="rounded-md border border-zinc-300 px-3 py-1.5 hover:bg-zinc-50">Import CSV</Link>
         </div>
@@ -348,6 +357,32 @@ export function SavedDrafts({ kind }: { kind: WorkspaceKind }) {
         </div>
       </div>
 
+      {drafts.length > 0 && (
+        <div className="au-glass flex flex-col gap-3 rounded-2xl px-4 py-3 sm:px-6" aria-label="Export pins">
+          <div className="flex flex-wrap items-center gap-3 text-sm">
+            <span className="font-semibold text-white">Export with SEO</span>
+            <span className="text-white/55">CSV (one row per pin) or a PDF report with images.</span>
+            <span className="ml-auto flex items-center gap-2">
+              <span className="text-[13px] text-white/60">{selectedShown.length} selected</span>
+              <button
+                className="rounded-lg px-2.5 py-1 text-[13px] font-semibold text-[#ff8a6a] hover:bg-white/[0.06] disabled:opacity-40"
+                disabled={!visible.length}
+                onClick={() => setPicked(allShownPicked ? new Set() : new Set(visible.map((d) => d.id)))}
+              >
+                {allShownPicked ? "Clear selection" : `Select all ${visible.length} shown`}
+              </button>
+            </span>
+          </div>
+          <PinExport
+            kind={kind}
+            allIds={visible.map((d) => d.id)}
+            selectedIds={selectedShown}
+            unsavedIds={Object.keys(edits)}
+            allLabel={filtered ? `${visible.length} shown` : "all"}
+          />
+        </div>
+      )}
+
       {bulk && (
         <div className="au-glass flex flex-wrap items-center gap-3 rounded-2xl px-4 py-3 text-sm" role="status">
           {bulk.running ? (
@@ -392,6 +427,10 @@ export function SavedDrafts({ kind }: { kind: WorkspaceKind }) {
                 meta={
                   <div className="flex flex-col gap-2">
                     <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
+                      <label className="flex cursor-pointer items-center gap-1.5 rounded-full bg-white/[0.06] px-2 py-0.5 text-white/75 ring-1 ring-white/10 hover:bg-white/[0.12]">
+                        <input type="checkbox" className="h-3.5 w-3.5" checked={picked.has(d.id)} onChange={(e) => togglePick(d.id, e.target.checked)} aria-label={`Select “${d.title}” for export`} />
+                        Select
+                      </label>
                       <span className={`rounded-full px-2 py-0.5 ${STATUS_PILL[d.status]}`}>{STATUS_LABELS[d.status]}</span>
                       {d.archived_at && <span className="rounded-full bg-white/10 px-2 py-0.5 text-white/70">Archived</span>}
                       <span className="ml-auto font-medium text-white/45">{new Date(d.created_at).toLocaleDateString()}</span>
@@ -426,7 +465,9 @@ export function SavedDrafts({ kind }: { kind: WorkspaceKind }) {
                       {d.image_status === "ready" && <button onClick={() => downloadImage(d)} className={btn}>Download</button>}
                       <details className="relative ml-auto">
                         <summary className={`${btn} cursor-pointer list-none`} aria-label="More actions">More ▾</summary>
-                        <div className="absolute bottom-full right-0 z-20 mb-2 flex w-44 flex-col rounded-xl border border-white/10 bg-[#1a1426] p-1.5 shadow-2xl">
+                        <div className="absolute bottom-full right-0 z-20 mb-2 flex w-56 flex-col rounded-xl border border-white/10 bg-[#1a1426] p-1.5 shadow-2xl">
+                          <PinExport kind={kind} allIds={[d.id]} unsavedIds={edits[d.id] ? [d.id] : []} allLabel="pin + SEO" scope="pin" variant="menu" />
+                          <span className="my-1 border-t border-white/10" aria-hidden />
                           <button onClick={() => duplicate(d)} className={menu}>Duplicate</button>
                           <button onClick={() => showHistory(d)} className={menu}>{history?.id === d.id ? "Hide history" : "History"}</button>
                           <button onClick={() => archive(d, !d.archived_at)} disabled={d.status === "scheduled"} className={menu}>{d.archived_at ? "Unarchive" : "Archive"}</button>

@@ -51,8 +51,8 @@ export interface Store {
   setImage(workspaceId: string, id: string, image: Pick<PinDraft, "image_status" | "image_path" | "image_source">): Promise<PinDraft>;
   /** Uses the user's own photo (a JPEG made in the browser) as the draft's pin image. */
   attachPhoto(workspaceId: string, id: string, jpeg: Blob): Promise<PinDraft>;
-  /** A URL the browser can display for a draft's image. */
-  imageUrl(draft: PinDraft): Promise<string | null>;
+  /** A URL the browser can display for a draft's image (signed links last `expiresInSeconds`, default 1 hour). */
+  imageUrl(draft: PinDraft, expiresInSeconds?: number): Promise<string | null>;
   /** Moves a draft through the approval workflow. Live actions need Supabase + Pinterest. */
   transition(workspaceId: string, id: string, action: WorkflowAction, opts?: TransitionOptions): Promise<PinDraft>;
   audit(workspaceId: string, draftId: string): Promise<AuditEvent[]>;

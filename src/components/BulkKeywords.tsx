@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PageTitle } from "./PageTitle";
+import { PinExport } from "./PinExport";
 import type { WorkspaceKind } from "@/lib/types";
 import { STATUS_LABELS, type DraftStatus } from "@/lib/types";
 import {
@@ -553,6 +554,15 @@ export function BulkKeywords({ kind }: { kind: WorkspaceKind }) {
                     </button>
                     <Link href={`/w/${kind}/publish`} className={`${btn} border border-zinc-300`}>Approve & schedule →</Link>
                     <Link href={`/w/${kind}/drafts`} className={`${btn} border border-zinc-300`}>Edit in library →</Link>
+                  </div>
+                  <div className="mt-3 rounded-md border border-zinc-200 p-3">
+                    <p className="mb-2 text-sm font-medium">Export this batch with SEO data <span className="font-normal text-zinc-500">· CSV has one row per pin; the PDF report includes the images.</span></p>
+                    <PinExport kind={kind} tone="light" allIds={drafts.map((d) => d.id)} selectedIds={pickedIds} allLabel="batch" scope={detail.batch.name} />
+                    {detail.items.some((i) => i.status === "pending" || i.status === "running") && (
+                      <p className="mt-2 text-xs text-amber-800">
+                        {detail.items.filter((i) => i.status === "pending" || i.status === "running").length} keywords are still generating, so their pins are not in the export yet. Export again when the batch is done.
+                      </p>
+                    )}
                   </div>
                   {pickedIds.length > 0 && (
                     <div className="mt-3 flex flex-wrap items-center gap-2 rounded-md bg-zinc-50 p-2 text-sm">
