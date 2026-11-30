@@ -162,9 +162,9 @@ export class SupabaseStore implements Store {
     const { data, error } = await this.db.storage.from(IMAGE_BUCKET).createSignedUrl(logo, 60 * 60);
     return error ? null : data.signedUrl;
   }
-  async imageUrl(draft: PinDraft) {
+  async imageUrl(draft: PinDraft, expiresInSeconds = 60 * 60) {
     if (draft.image_status !== "ready" || !draft.image_path) return null;
-    const { data, error } = await this.db.storage.from(IMAGE_BUCKET).createSignedUrl(draft.image_path, 60 * 60);
+    const { data, error } = await this.db.storage.from(IMAGE_BUCKET).createSignedUrl(draft.image_path, expiresInSeconds);
     if (error) throw new Error(error.message);
     return data.signedUrl;
   }
