@@ -5,7 +5,7 @@ import { HttpError } from "@/lib/server/context";
 import { errorResponse } from "@/lib/server/errors";
 import { NEEDS_0018, ownedWorkspace } from "@/lib/server/owned";
 import { rateLimited } from "@/lib/server/rateLimit";
-import { isMissingTable } from "@/lib/supabase/compat";
+import { isBatchPositionLimit, isMissingTable, NEEDS_0020 } from "@/lib/supabase/compat";
 import { WorkspaceSlug } from "@/lib/workspaces/schema";
 
 /** GET /api/batches?workspace=slug — this account's bulk batches, newest first. */
@@ -62,6 +62,7 @@ export async function POST(request: Request) {
     const it = await admin.from("keyword_batch_items").insert(items);
     if (it.error) {
       await admin.from("keyword_batches").delete().eq("id", ins.data.id);
+      if (isBatchPositionLimit(it.error)) throw new HttpError(503, NEEDS_0020);
       throw new Error(it.error.message);
     }
     return NextResponse.json({ id: ins.data.id, status: ins.data.status, analysis }, { status: 201 });

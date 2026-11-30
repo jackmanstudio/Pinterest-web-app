@@ -1,6 +1,6 @@
 # Pin AI Studio
 
-Multi-account content studio for Pinterest: enter a pin idea (or up to 50 keywords), get finished pins with images and SEO text, review and approve them, then schedule and publish through the official Pinterest API v5. Built with Next.js 16 (React 19, TypeScript), Tailwind CSS 4 and Supabase (Postgres, Auth, Storage), hosted on Vercel.
+Multi-account content studio for Pinterest: enter a pin idea (or up to 100 keywords), get finished pins with images and SEO text, review and approve them, then schedule and publish through the official Pinterest API v5. Built with Next.js 16 (React 19, TypeScript), Tailwind CSS 4 and Supabase (Postgres, Auth, Storage), hosted on Vercel.
 
 ## Integration status
 
@@ -175,7 +175,7 @@ The brief requires approval before publishing. Autopilot is the owner's standing
 
 ## Bulk keywords, publishing queue and API (migration 0018)
 
-- **Bulk keywords** (`/w/<account>/bulk`): paste or import up to 50 keywords from CSV, edit/remove them, see total / valid / invalid / duplicate counts (nothing is dropped silently), choose 1, 2, 3, 5 or a custom 1-5 pins per keyword and see the workload (50 × 3 = 150 pins, 150 images). Batches can be saved and started later, cancelled, resumed and retried.
+- **Bulk keywords** (`/w/<account>/bulk`): paste or import up to 100 keywords (over 50 needs DB update 0020) from CSV, edit/remove them, see total / valid / invalid / duplicate counts (nothing is dropped silently), choose 1, 2, 3, 5 or a custom 1-5 pins per keyword and see the workload (50 × 3 = 150 pins, 150 images). Batches can be saved and started later, cancelled, resumed and retried.
 - **Background generation:** keywords are claimed one at a time from `keyword_batch_items` with a row lock (`claim_batch_item`, `FOR UPDATE SKIP LOCKED`, at most 2 at once per account). Supabase pg_cron calls `/api/cron/generate` every 2 minutes, so batches finish with the browser closed; while the page is open it also asks for the next keyword. Interrupted keywords are taken again after 10 minutes, up to 3 tries, and drafts already written are reused. Pins arrive as plain drafts: nothing is approved or published automatically.
 - **Publishing queue** (`/w/<account>/queue`): waiting and publishing jobs with retry count, next retry time and last error; published history with Pinterest pin ID/URL, date/board filters, search and CSV export; failed pins with the exact reason, retry, reschedule, edit and delete. Pause/resume per account.
 - **Retries:** rate limits (Retry-After honoured, capped at 6 h), Pinterest 5xx and network timeouts retry with exponential backoff up to `max_attempts` (3). Auth failures, invalid boards, bad images and other 4xx stop at once, mark the connection "Reconnect needed" when it's an auth problem, and notify the user. Each attempt is in `audit_events`.

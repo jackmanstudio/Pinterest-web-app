@@ -1,7 +1,7 @@
 import { parseCsv } from "@/lib/tools/csv";
 
 /** Limits for one bulk batch. */
-export const BATCH_LIMITS = { keywords: 50, minLength: 2, maxLength: 100, minPins: 1, maxPins: 5 } as const;
+export const BATCH_LIMITS = { keywords: 100, minLength: 2, maxLength: 100, minPins: 1, maxPins: 5 } as const;
 export const PIN_QUANTITY_PRESETS = [1, 2, 3, 5] as const;
 
 export type KeywordState = "valid" | "duplicate" | "too_short" | "too_long" | "empty" | "over_limit";
