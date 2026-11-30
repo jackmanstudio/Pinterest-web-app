@@ -1,14 +1,13 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getImageProvider } from "@/lib/ai/image";
-import { buildImagePrompt } from "@/lib/ai/image/prompt";
-import { IMAGE_BUCKET, PIN_IMAGE_SIZE } from "@/lib/ai/image/types";
+import { IMAGE_BUCKET } from "@/lib/ai/image/types";
 import { withRetry } from "@/lib/ai/retry";
 import { getTextProvider } from "@/lib/ai/text";
 import { fixDraftSpelling } from "@/lib/ai/text/glossary";
 import { cleanDrafts } from "@/lib/ai/text/script";
 import { OwnerLedger } from "@/lib/autopilot/server";
-import { bestPinImage, brandArtFor } from "@/lib/brand/server";
+import { brandArtFor, imageQualityRecord, makeAiPinImage, recentImageLooks, saveImageQuality } from "@/lib/brand/server";
 import { tidyDrafts } from "@/lib/drafts/tidyTitle";
 import { notify } from "@/lib/notifications/server";
 import { styleHint } from "@/lib/preferences";
@@ -59,7 +58,7 @@ async function loadBrand(admin: SupabaseClient, workspaceId: string): Promise<Br
  * made by an earlier, interrupted attempt are reused, so a retry never
  * doubles the pins.
  */
-async function generateForItem(admin: SupabaseClient, batch: BatchRow, item: BatchItemRow): Promise<number> {
+async function generateForItem(admin: SupabaseClient, batch: BatchRow, item: BatchItemRow, remakeUntil?: number): Promise<number> {
   const ws = await admin.from("workspaces").select("id, owner_id, kind, slug").eq("id", item.workspace_id).single();
   if (ws.error || !ws.data) throw new Error("Account not found");
   const slug = (ws.data.slug as string | undefined) ?? (ws.data.kind as string);
@@ -69,9 +68,9 @@ async function generateForItem(admin: SupabaseClient, batch: BatchRow, item: Bat
   const prefs = await loadPreferences(admin, item.workspace_id).catch(() => null);
   if (prefs) brand.voice = [brand.voice, styleHint(prefs)].filter(Boolean).join(" ");
 
-  let drafts: { id: string; title: string; angle: string; image_prompt: string; image_status: string }[] = [];
+  let drafts: { id: string; title: string; angle: string; image_prompt: string; image_status: string; description?: string }[] = [];
   if (item.draft_ids.length) {
-    const prev = await admin.from("pin_drafts").select("id, title, angle, image_prompt, image_status").in("id", item.draft_ids).eq("workspace_id", item.workspace_id);
+    const prev = await admin.from("pin_drafts").select("id, title, angle, image_prompt, image_status, description").in("id", item.draft_ids).eq("workspace_id", item.workspace_id);
     if (prev.error) throw new Error(prev.error.message);
     drafts = prev.data ?? [];
   }
@@ -99,7 +98,7 @@ async function generateForItem(admin: SupabaseClient, batch: BatchRow, item: Bat
           description: d.description, tags: d.tags, alt_text: d.alt_text, image_prompt: d.image_prompt, source: result.source, link, status: "draft",
         })),
       )
-      .select("id, title, angle, image_prompt, image_status");
+      .select("id, title, angle, image_prompt, image_status, description");
     if (ins.error) throw new Error(ins.error.message);
     drafts = ins.data ?? [];
     // Remember the drafts right away: a crash after this point resumes with images only.
@@ -108,18 +107,28 @@ async function generateForItem(admin: SupabaseClient, batch: BatchRow, item: Bat
 
   const images = getImageProvider();
   const art = await brandArtFor(admin, item.workspace_id);
+  // Hashes and looks of this batch's (and the account's recent) pins, so no two pins repeat.
+  const looks = await recentImageLooks(admin, item.workspace_id);
+  // Quality remakes only while the worker still has time; first images are always made.
+  const deadline = remakeUntil ?? Date.now() + 120_000;
   let failedImages = 0;
   for (const d of drafts) {
     if (d.image_status === "ready") continue;
     try {
       await assertWithinBudget(ledger, images.source === "ai");
-      const prompt = buildImagePrompt({ title: d.title, scene: d.image_prompt, kind: niche, overlay: art.template.style, angle: d.angle, palette: art.template.palette, imageStyle: brand.image_style });
-      // Full size (1000x1500, 2:3); a weak image is remade once by bestPinImage.
-      const { image, attempts } = await bestPinImage(() => withRetry(() => images.generate(prompt, PIN_IMAGE_SIZE)), d.title, art, { angle: d.angle });
+      // Brief → HD image → Visual Quality Score; a defective or duplicate image is remade with a new concept.
+      const { image, attempts, brief } = await makeAiPinImage({
+        provider: images, title: d.title, scene: d.image_prompt, kind: niche, angle: d.angle, art, imageStyle: brand.image_style,
+        keyword: item.keyword, description: d.description, looks, deadline, beforeRetry: () => assertWithinBudget(ledger, true),
+      });
       const path = `${item.workspace_id}/${d.id}-${Date.now()}.${image.extension}`;
       const up = await admin.storage.from(IMAGE_BUCKET).upload(path, image.bytes, { contentType: image.contentType, upsert: false });
       if (up.error) throw new Error(`Storage upload failed: ${up.error.message}`);
       await admin.from("pin_drafts").update({ image_status: "ready", image_path: path, image_source: image.source }).eq("id", d.id);
+      const record = imageQualityRecord(image, brief);
+      await saveImageQuality(admin, d.id, record).catch(() => {});
+      if (record.hash) looks.hashes.push(record.hash);
+      if (record.signature) looks.signatures.push(record.signature);
       await ledger.record({ workspace_id: item.workspace_id, kind: "image", provider: image.provider, model: image.model, source: image.source, input_tokens: 0, output_tokens: 0, images: attempts, est_cost_usd: image.est_cost_usd * attempts, status: "ok", error: null });
     } catch (err) {
       if (err instanceof BudgetExceededError) throw err;
@@ -134,13 +143,13 @@ async function generateForItem(admin: SupabaseClient, batch: BatchRow, item: Bat
 }
 
 /** Processes one claimed keyword and updates the item, the batch and (when it ends) the notifications. */
-export async function processBatchItem(admin: SupabaseClient, item: BatchItemRow): Promise<ItemOutcome> {
+export async function processBatchItem(admin: SupabaseClient, item: BatchItemRow, remakeUntil?: number): Promise<ItemOutcome> {
   const b = await admin.from("keyword_batches").select("id, workspace_id, owner_id, name, status, pins_per_keyword, link").eq("id", item.batch_id).single();
   if (b.error || !b.data) return { status: "skipped" };
   const batch = b.data as BatchRow;
   let outcome: ItemOutcome;
   try {
-    const pins = await generateForItem(admin, batch, item);
+    const pins = await generateForItem(admin, batch, item, remakeUntil);
     await admin.from("keyword_batch_items").update({ status: "done", pins_made: pins, last_error: null, locked_at: null }).eq("id", item.id).eq("status", "running");
     outcome = { status: "done", pins };
   } catch (err) {
@@ -191,7 +200,8 @@ export async function runBatchWorker(admin: SupabaseClient, opts: { budgetMs: nu
     if (error) throw new Error(error.message);
     const item = ((data as BatchItemRow[] | null) ?? [])[0];
     if (!item) break;
-    const out = await processBatchItem(admin, item);
+    // Remakes for quality stop a minute after the budget, well inside the 300 s function limit.
+    const out = await processBatchItem(admin, item, started + opts.budgetMs + 60_000);
     res.processed++;
     if (out.status === "done") res.done++;
     if (out.status === "failed") res.failed++;
