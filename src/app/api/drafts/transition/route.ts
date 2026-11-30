@@ -10,7 +10,7 @@ import { getRequestContext, HttpError, workspaceIdFor } from "@/lib/server/conte
 import { ADMIN_KEY_MISSING_MESSAGE, getAdminSupabase, hasAdminSupabase } from "@/lib/supabase/admin";
 import { type PinDraft } from "@/lib/types";
 import { WorkspaceSlug } from "@/lib/workspaces/schema";
-import { publishBlockers, validateRunAt } from "@/lib/workflow/checks";
+import { imageReviewBlocker, publishBlockers, validateRunAt } from "@/lib/workflow/checks";
 import { runPublishJob } from "@/lib/workflow/runner";
 import { audit, supabaseRunnerDeps } from "@/lib/workflow/server";
 import { LIVE_ACTIONS, nextStatus, type WorkflowAction } from "@/lib/workflow/transitions";
@@ -79,6 +79,10 @@ export async function POST(request: Request) {
     const guarded = (patch: Record<string, unknown>) =>
       admin.from("pin_drafts").update(patch).eq("id", d.id).eq("workspace_id", workspaceId).eq("status", d.status).select("id");
 
+    if (action === "approve") {
+      const gate = imageReviewBlocker(d.image_quality);
+      if (gate) return NextResponse.json({ error: gate, blockers: [gate] }, { status: 422 });
+    }
     if (action === "approve" || action === "unapprove") {
       const patch: Record<string, unknown> = { status: to };
       if (action === "approve") Object.assign(patch, { approved_at: now, approved_by: actor, review_note: null });

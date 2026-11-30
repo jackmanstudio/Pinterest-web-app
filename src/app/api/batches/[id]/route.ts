@@ -1,3 +1,4 @@
+import { isMissingColumn } from "@/lib/supabase/compat";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { IMAGE_BUCKET } from "@/lib/ai/image/types";
@@ -33,13 +34,13 @@ export async function GET(request: Request, { params }: RouteContext<"/api/batch
     const ids = (items.data ?? []).flatMap((i) => i.draft_ids as string[]);
     let drafts: unknown[] = [];
     if (ids.length) {
-      const d = await db
-        .from("pin_drafts")
-        .select("id, idea, title, description, alt_text, link, tags, status, image_status, image_path, board_id, board_name, scheduled_for, published_at, external_pin_id, review_note")
-        .eq("workspace_id", workspaceId)
-        .in("id", ids);
+      const cols = "id, idea, title, description, alt_text, link, tags, status, image_status, image_path, board_id, board_name, scheduled_for, published_at, external_pin_id, review_note";
+      const q = (c: string) => db.from("pin_drafts").select(c).eq("workspace_id", workspaceId).in("id", ids);
+      let d = await q(`${cols}, image_quality`);
+      // Database without migration 0019: no quality records yet.
+      if (isMissingColumn(d.error)) d = await q(cols);
       if (d.error) throw new Error(d.error.message);
-      const rows = (d.data ?? []) as { image_path: string | null }[];
+      const rows = (d.data ?? []) as unknown as { image_path: string | null }[];
       const paths = rows.map((r) => r.image_path).filter((x): x is string => Boolean(x));
       const urls = new Map<string, string>();
       if (paths.length) {

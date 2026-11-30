@@ -2,16 +2,14 @@ import { rateLimited } from "@/lib/server/rateLimit";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getImageProvider } from "@/lib/ai/image";
-import { IMAGE_BUCKET, PIN_IMAGE_SIZE } from "@/lib/ai/image/types";
-import { withRetry } from "@/lib/ai/retry";
+import { IMAGE_BUCKET } from "@/lib/ai/image/types";
 import { ProviderError } from "@/lib/ai/text/types";
 import { getRequestContext, HttpError, workspaceFor } from "@/lib/server/context";
 import type { WorkspaceNiche } from "@/lib/types";
 import { assertWithinBudget, BudgetExceededError } from "@/lib/usage/budget";
 import { WorkspaceSlug } from "@/lib/workspaces/schema";
-import { bestPinImage, brandArtFor, brandPinImage, imageQualityRecord, logoFromDataUrl, recentImageLooks, saveImageQuality, type BrandArt } from "@/lib/brand/server";
+import { brandArtFor, brandPinImage, briefSummary, imageQualityRecord, logoFromDataUrl, makeAiPinImage, recentImageLooks, saveImageQuality, type AltState, type BrandArt, type PinImage } from "@/lib/brand/server";
 import { readTemplate } from "@/lib/brand/template";
-import { buildImageRequest } from "@/lib/ai/image/prompt";
 import type { CreativeBrief } from "@/lib/ai/image/brief";
 import { PhotoError, pagePhoto as fetchPagePhoto } from "@/lib/tools/pagePhoto";
 import { errorResponse } from "@/lib/server/errors";
@@ -63,13 +61,14 @@ export async function POST(request: Request) {
     let description = "";
     let keyword = "";
     let looks: { hashes: string[]; signatures: string[] } = { hashes: [], signatures: [] };
+    let altState: AltState = {};
     let art: BrandArt;
 
     if (ctx.mode === "supabase") {
       // Read the draft through RLS: proves it belongs to this user and workspace.
       const { data: draft, error } = await ctx.db
         .from("pin_drafts")
-        .select("id, title, angle, idea, description, image_prompt, image_status, image_path")
+        .select("*")
         .eq("workspace_id", workspaceId)
         .eq("id", draftId)
         .single();
@@ -80,6 +79,7 @@ export async function POST(request: Request) {
       angle = draft.angle;
       description = draft.description ?? "";
       keyword = draft.idea ?? "";
+      altState = { alt_text: draft.alt_text, image_quality: draft.image_quality ?? null, hadImage: Boolean(draft.image_path) };
       // Independent reads and the "pending" mark run together (one round trip instead of three).
       const [brandArt, { data: b }, , recent] = await Promise.all([
         brandArtFor(ctx.db, workspaceId!),
@@ -101,14 +101,6 @@ export async function POST(request: Request) {
     let source = parsed.data.sourceImage;
     if (!source && !prompt.trim()) throw new HttpError(400, "Add an image prompt first");
 
-    // A creative brief per attempt: the first follows the topic, each remake changes the concept and applies the fixes.
-    const briefs: CreativeBrief[] = [];
-    const request = (attempt: number, fixes: string[]) => {
-      const r = buildImageRequest({ title, scene: prompt, kind: niche, overlay: art.template.style, angle, palette: art.template.palette, imageStyle, keyword, description, variant: attempt, avoid: looks.signatures, fixes });
-      briefs[attempt] = r.brief;
-      return r.prompt;
-    };
-    const firstPrompt = request(0, []);
     // A page photo first (retried inside); if the site still refuses it, make an AI image instead of leaving the pin empty.
     let notice: string | null = null;
     let pagePhotoRaw: Awaited<ReturnType<typeof fetchPagePhoto>> | null = null;
@@ -127,23 +119,21 @@ export async function POST(request: Request) {
     // Headline, palette, brand and logo are drawn on the server, then saved as one JPEG and self-checked.
     // Real images are always full size (1000×1500); only labelled placeholders are kept small.
     // AI pins are quality-checked; a weak photo (blurry, dark, low-res, headline hard to read) is remade once.
-    const generate = (attempt: number, fixes: string[]) => withRetry(() => provider.generate(attempt ? request(attempt, fixes) : firstPrompt, PIN_IMAGE_SIZE), 2, 400);
     let attempts = 0;
-    let bestAttempt = 0;
-    let image: Awaited<ReturnType<typeof brandPinImage>>;
-    const minimalText = briefs[0]?.textOverlay === "minimal";
+    let image: PinImage;
+    let usedBrief: CreativeBrief | null = null;
     if (pagePhotoRaw) image = await brandPinImage(pagePhotoRaw, title, art, { angle, others: looks.hashes });
     else
-      ({ image, attempts, bestAttempt } = await bestPinImage(generate, title, art, {
-        angle, others: looks.hashes, minimalText, deadline: tStart + 100_000,
-        beforeRetry: () => assertWithinBudget(ctx.ledger, true),
+      // Brief → native-HD image → vision + measured checks → remake when defective (bounded).
+      ({ image, attempts, brief: usedBrief } = await makeAiPinImage({
+        provider, title, scene: prompt, kind: niche, angle, art, imageStyle, keyword, description, looks,
+        deadline: tStart + 100_000, beforeRetry: () => assertWithinBudget(ctx.ledger, true),
       }));
-
-    const usedBrief = pagePhotoRaw ? null : (briefs[bestAttempt] ?? null);
-    if (usedBrief) image = { ...image, design: { ...image.design, brief: { style: usedBrief.styleLabel, concept: usedBrief.concept, composition: usedBrief.composition, lighting: usedBrief.lighting, palette: usedBrief.palette, textOverlay: usedBrief.textOverlay, variant: usedBrief.variant } } };
+    if (usedBrief) image = { ...image, design: { ...image.design, brief: briefSummary(usedBrief) } };
     const tImage = Date.now();
     let imagePath: string;
     let imageUrl: string;
+    let altText: string | null = null;
     if (ctx.mode === "supabase") {
       imagePath = `${workspaceId}/${draftId}-${Date.now()}.${image.extension}`;
       const up = await ctx.db.storage.from(IMAGE_BUCKET).upload(imagePath, image.bytes, { contentType: image.contentType, upsert: false });
@@ -154,7 +144,7 @@ export async function POST(request: Request) {
       ]);
       if (upd.error) throw new Error(upd.error.message);
       if (signed.error) throw new Error(signed.error.message);
-      await saveImageQuality(ctx.db, draftId, imageQualityRecord(image, usedBrief)).catch(() => {});
+      ({ altText } = await saveImageQuality(ctx.db, draftId, imageQualityRecord(image, usedBrief), altState).catch(() => ({ altText: null })));
       imageUrl = signed.data.signedUrl;
     } else {
       // Demo storage: the browser keeps the image (in IndexedDB), so send it back inline.
@@ -170,7 +160,7 @@ export async function POST(request: Request) {
     const timings = { prep_ms: tPrep - tStart, image_ms: tImage - tPrep, save_ms: Date.now() - tImage, total_ms: Date.now() - tStart, images: attempts };
     console.info(JSON.stringify({ event: "image_timing", provider: image.provider, ...timings }));
     return NextResponse.json(
-      { source: image.source, provider: image.provider, image_status: "ready", image_path: imagePath, image_url: imageUrl, design: image.design, notice, timings },
+      { source: image.source, provider: image.provider, image_status: "ready", image_path: imagePath, image_url: imageUrl, design: image.design, alt_text: altText, notice, timings },
       { headers: { "Server-Timing": `prep;dur=${timings.prep_ms}, image;dur=${timings.image_ms}, save;dur=${timings.save_ms}` } },
     );
   } catch (err) {

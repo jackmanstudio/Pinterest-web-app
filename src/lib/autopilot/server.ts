@@ -368,7 +368,7 @@ export function supabaseAutopilotDeps(admin: SupabaseClient): AutopilotDeps {
           if (up.error) throw new Error(`Storage upload failed: ${up.error.message}`);
           await admin.from("pin_drafts").update({ image_status: "ready", image_path: path, image_source: img.source }).eq("id", d.id);
           const record = imageQualityRecord(img, best?.brief ?? null);
-          await saveImageQuality(admin, d.id, record).catch(() => {});
+          await saveImageQuality(admin, d.id, record, {}).catch(() => null);
           if (record.hash) looks.hashes.push(record.hash);
           if (record.signature) looks.signatures.push(record.signature);
           await ledger.record({ workspace_id: ws.workspace_id, kind: "image", provider: img.provider, model: img.model, source: img.source, input_tokens: 0, output_tokens: 0, images: best?.attempts ?? 0, est_cost_usd: img.est_cost_usd * (best?.attempts ?? 0), status: "ok", error: null });
