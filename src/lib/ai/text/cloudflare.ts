@@ -2,7 +2,7 @@ import { z } from "zod";
 import { PIN_ANGLES, anglesFor } from "@/lib/drafts/angles";
 import { DraftContentSchema, LIMITS } from "@/lib/drafts/validation";
 import type { GenerateRequest, GenerateResponse } from "@/lib/types";
-import { BRAND_SYSTEM, BrandAnalysisSchema, brandUserPrompt, BOARDS_SYSTEM, DRAFT_ONE_SYSTEM, INSIGHTS_SYSTEM, InsightsSchema, boardsUserPrompt, draftsUserPrompt, insightsUserPrompt, type BoardsPromptInput } from "./prompt";
+import { BRAND_SYSTEM, BrandAnalysisSchema, brandUserPrompt, BOARDS_SYSTEM, DRAFT_ONE_SYSTEM, INSIGHTS_SYSTEM, InsightsSchema, boardsUserPrompt, draftsUserPrompt, insightsUserPrompt, type BoardsPromptInput, FIX_COPY_SYSTEM, FixCopySchema, fixCopyUserPrompt, type FixCopyInput } from "./prompt";
 import { AiAssignmentSetSchema } from "@/lib/boards/automation";
 import { ProviderError, type BoardsOutput, type BrandOutput, type InsightsInput, type InsightsOutput, type TextProvider } from "./types";
 
@@ -158,5 +158,17 @@ export class CloudflareTextProvider implements TextProvider {
     const parsed = BrandAnalysisSchema.safeParse(out);
     if (!parsed.success) throw new ProviderError("The AI brand analysis was incomplete. Please retry.", 502, true);
     return { brand: parsed.data, model: this.model, usage };
+  }
+
+  async fixCopy(input: FixCopyInput) {
+    const nonEnglish = Boolean(input.language && !/^english$/i.test(input.language) && !/^roman/i.test(input.language));
+    const { out, usage } = await this.run(FIX_COPY_SYSTEM, fixCopyUserPrompt(input), FixCopySchema, nonEnglish ? 1600 : 900, 45_000);
+    const o = (out ?? {}) as Record<string, unknown>;
+    // Models sometimes send tags as one comma string.
+    if (typeof o.tags === "string") o.tags = o.tags.split(",").map((t) => t.trim()).filter(Boolean);
+    if (Array.isArray(o.tags)) o.tags = o.tags.map((t) => String(t).replace(/^#/, "").trim().toLowerCase()).filter(Boolean).slice(0, 10);
+    const parsed = FixCopySchema.safeParse(o);
+    if (!parsed.success) throw new ProviderError("The AI fix was incomplete. Please retry.", 502, true);
+    return { pin: parsed.data, model: this.model, usage };
   }
 }

@@ -11,7 +11,9 @@ import { ImproveImage } from "./ImageQuality";
 import { useWorkspace } from "./useWorkspace";
 import { useTrendKeywords } from "@/lib/client/useTrendKeywords";
 import { downloadImage as saveImage } from "@/lib/client/download";
-import { autoFixDraft, type FixContext, type FixResult } from "@/lib/drafts/autofix";
+import type { FixContext } from "@/lib/drafts/autofix";
+import { fixAllIssues, type FixAllResult } from "@/lib/drafts/fixAll";
+import { aiFixerFor } from "@/lib/client/fixCopy";
 import { reviewDraft } from "@/lib/drafts/quality";
 import { WorkspaceError } from "./WorkspaceError";
 import { PinExport } from "./PinExport";
@@ -56,7 +58,7 @@ export function SavedDrafts({ kind }: { kind: WorkspaceKind }) {
   const [history, setHistory] = useState<{ id: string; versions: DraftVersion[] } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   /** Last automatic fix per pin, with the text it replaced (for Undo). */
-  const [fixes, setFixes] = useState<Record<string, { result: FixResult; prev: DraftContent & { link: string | null } }>>({});
+  const [fixes, setFixes] = useState<Record<string, { result: FixAllResult; prev: DraftContent & { link: string | null } }>>({});
   const [bulk, setBulk] = useState<{ running: boolean; done: number; total: number; fixed: number; before: number; after: number } | null>(null);
   /** Pins ticked for "Download selected". */
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -190,11 +192,20 @@ export function SavedDrafts({ kind }: { kind: WorkspaceKind }) {
   });
   const isLocked = (d: PinDraft) => d.status === "scheduled" || d.status === "published";
 
-  /** Applies the safe automatic fixes to one pin and saves it (the old text goes to History). */
-  async function applyFix(d: PinDraft): Promise<FixResult | null> {
+  /**
+   * "Fix all issues" for one pin: safe rule fixes, then an AI rewrite of the flagged fields (kept only
+   * when the score rises), and a plain explanation of anything text can't fix. Saves when something
+   * changed (the old text goes to History).
+   */
+  async function applyFix(d: PinDraft): Promise<FixAllResult | null> {
     const content = edits[d.id] ?? pick(d);
-    const r = autoFixDraft(content, d.link, qualityCtx(d));
-    if (!r.changes.length) return null;
+    const ai = store!.mode === "demo" ? null : aiFixerFor(kind, d.id, d.idea, trendKeywords);
+    const r = await fixAllIssues(content, d.link, qualityCtx(d), ai);
+    if (!r.changes.length) {
+      // Nothing could change: still show why, and what to do, instead of a dead button.
+      setFixes((all) => ({ ...all, [d.id]: { result: r, prev: { ...pick(d), link: d.link } } }));
+      return null;
+    }
     const u = await store!.updateDraft(workspace!.id, d.id, { ...r.content, link: r.link });
     replace(u);
     setEdits((all) => {
@@ -209,7 +220,7 @@ export function SavedDrafts({ kind }: { kind: WorkspaceKind }) {
   async function fixOne(d: PinDraft) {
     setBusyId(d.id);
     try {
-      if (!(await applyFix(d))) setMsg({ id: d.id, text: "Nothing to fix automatically. The notes left need your own edit.", ok: true });
+      await applyFix(d);
     } catch (err) {
       fail(d.id, err);
     } finally {
@@ -418,7 +429,7 @@ export function SavedDrafts({ kind }: { kind: WorkspaceKind }) {
                 fix={{
                   onFix: () => fixOne(d),
                   busy: busyId === d.id || Boolean(bulk?.running),
-                  available: !locked && autoFixDraft(current, d.link, qualityCtx(d)).changes.length > 0,
+                  available: !locked,
                   result: fixes[d.id]?.result,
                   onUndo: () => undoFix(d),
                 }}

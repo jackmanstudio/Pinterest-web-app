@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { reviewDraft, scoreLabel, type QualityCheck, type QualityContext, type Severity } from "@/lib/drafts/quality";
 import type { FixResult } from "@/lib/drafts/autofix";
+import type { FixAllResult } from "@/lib/drafts/fixAll";
 import type { DraftContent } from "@/lib/types";
 
 const DOT: Record<Severity, string> = { ok: "bg-emerald-500", info: "bg-sky-500", warning: "bg-amber-500", error: "bg-red-600" };
@@ -46,7 +47,7 @@ export interface ScoreFix {
   /** False when there is nothing the fixer can change. */
   available: boolean;
   /** The last fix on this pin, shown as a "what changed" list. */
-  result?: FixResult | null;
+  result?: FixResult | FixAllResult | null;
   onUndo?: () => void;
 }
 
@@ -128,15 +129,18 @@ export function QualityScoreCard({ draft, ctx, fix }: { draft: DraftContent; ctx
           <p className="text-[11.5px] leading-snug text-white/40">Automatic text checks only. Look at the image yourself; a good score does not guarantee reach.</p>
         </div>
       )}
-      {fix && issues.length > 0 && (fix.available || fix.busy || open) && (
+      {fix && issues.length > 0 && (
             <button
               type="button"
-              onClick={fix.onFix}
+              onClick={() => {
+                setOpen(true);
+                fix.onFix();
+              }}
               disabled={fix.busy || !fix.available}
               className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-[#e60023] to-[#ff7a45] px-3 py-2 text-[13px] font-bold text-white shadow-[0_8px_20px_-10px_rgba(255,90,60,0.9)] hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45 disabled:shadow-none"
             >
               <svg aria-hidden viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="m15 4 5 5L9 20H4v-5z" /><path d="m13 6 5 5" /></svg>
-              {fix.busy ? "Fixing…" : fix.available ? "Auto-fix & re-score" : "Nothing left to fix automatically"}
+              {fix.busy ? "Fixing all issues…" : fix.available ? `Fix all ${issues.length} ${issues.length === 1 ? "issue" : "issues"}` : "Scheduled or published pins can't be changed"}
             </button>
           )}
     </div>
@@ -144,14 +148,15 @@ export function QualityScoreCard({ draft, ctx, fix }: { draft: DraftContent; ctx
 }
 
 /** "What changed" after a fix: before → after for each field, plus Undo. */
-export function FixSummary({ result, onUndo }: { result: FixResult; onUndo?: () => void }) {
+export function FixSummary({ result, onUndo }: { result: FixResult | FixAllResult; onUndo?: () => void }) {
+  const all = "stillOpen" in result ? result : null;
   return (
     <div className="rounded-lg bg-emerald-400/[0.07] p-3 ring-1 ring-emerald-400/25">
       <div className="mb-2 flex items-center justify-between gap-2">
         <span className="text-[12.5px] font-bold text-emerald-200">
-          Fixed · score {result.before} → {result.after}
+          {result.changes.length ? `Fixed · score ${result.before} → ${result.after}${all?.usedAi ? " · AI rewrite" : ""}` : `Score ${result.after}: nothing in the text could be improved further`}
         </span>
-        {onUndo && <button type="button" onClick={onUndo} className="rounded-md px-2 py-0.5 text-xs font-semibold text-white/70 hover:bg-white/[0.08] hover:text-white">Undo</button>}
+        {onUndo && result.changes.length > 0 && <button type="button" onClick={onUndo} className="rounded-md px-2 py-0.5 text-xs font-semibold text-white/70 hover:bg-white/[0.08] hover:text-white">Undo</button>}
       </div>
       {result.changes.length === 0 ? (
         <p className="text-xs text-white/60">Nothing needed changing.</p>
@@ -166,7 +171,20 @@ export function FixSummary({ result, onUndo }: { result: FixResult; onUndo?: () 
           ))}
         </ul>
       )}
-      <p className="mt-2 text-[11px] text-white/45">Saved. Change anything with Edit text; the old text is in History.</p>
+      {all && all.stillOpen.length > 0 && (
+        <div className="mt-3 border-t border-white/10 pt-2">
+          <p className="mb-1 text-[11px] font-bold uppercase tracking-[0.08em] text-white/60">Still open · what to do</p>
+          <ul className="flex flex-col gap-1.5">
+            {all.stillOpen.map((o) => (
+              <li key={o.check.id} className="text-xs text-white/80">
+                <span className="font-semibold text-white/90">{o.check.area}:</span> {o.todo}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {all?.aiNote && <p className="mt-2 text-[11px] text-white/45">{all.aiNote}</p>}
+      {result.changes.length > 0 && <p className="mt-2 text-[11px] text-white/45">Saved. Change anything with Edit text; the old text is in History.</p>}
     </div>
   );
 }

@@ -45,7 +45,7 @@ interface BatchRow {
 
 export type ItemOutcome = { status: "done"; pins: number } | { status: "retrying" | "failed"; error: string } | { status: "skipped" };
 
-async function loadBrand(admin: SupabaseClient, workspaceId: string): Promise<BrandSettings> {
+export async function loadBrand(admin: SupabaseClient, workspaceId: string): Promise<BrandSettings> {
   const sel = (cols: string) => admin.from("brand_settings").select(cols).eq("workspace_id", workspaceId).maybeSingle();
   let res = await sel(`${BRAND_BASE_COLUMNS}, ${BRAND_V8_KEYS.join(", ")}`);
   if (isMissingColumn(res.error)) res = await sel(BRAND_BASE_COLUMNS);

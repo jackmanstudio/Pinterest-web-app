@@ -1,5 +1,5 @@
 import type { AiAssignment } from "@/lib/boards/automation";
-import type { BoardsPromptInput, BrandAnalysis, PhotoPinsInput, PhotoPinText } from "./prompt";
+import type { BoardsPromptInput, BrandAnalysis, FixCopy, FixCopyInput, PhotoPinsInput, PhotoPinText } from "./prompt";
 import type { GenerateRequest, GenerateResponse } from "@/lib/types";
 
 /**
@@ -20,6 +20,8 @@ export interface TextProvider {
   analyzeBrand?(pageText: string): Promise<BrandOutput>;
   /** One pin's copy per photo, read from the photos themselves (needs a vision model). */
   describePhotos?(input: PhotoPinsInput, images: { base64: string; mediaType: "image/jpeg" }[]): Promise<PhotoPinsOutput>;
+  /** "Fix all issues": rewrites one pin's copy to fix the flagged problems. Demo providers don't implement this. */
+  fixCopy?(input: FixCopyInput): Promise<{ pin: FixCopy; model: string | null; usage: { input_tokens: number; output_tokens: number } }>;
 }
 
 export interface PhotoPinsOutput {
