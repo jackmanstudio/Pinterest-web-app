@@ -5,7 +5,8 @@ import { IMAGE_BUCKET } from "@/lib/ai/image/types";
 import { PinterestApi, type PinterestPin } from "@/lib/pinterest/api";
 import { ConnectionRepo } from "@/lib/pinterest/connections";
 import { ReconnectRequired } from "@/lib/pinterest/sync";
-import type { DraftForPublish, PublishJob, RunnerDeps } from "./runner";
+import { notify, workspaceOwner } from "@/lib/notifications/server";
+import { PermanentPublishError, type DraftForPublish, type PublishJob, type RunnerDeps } from "./runner";
 
 export async function audit(admin: SupabaseClient, e: { workspaceId: string; actorId: string | null; action: string; draftId: string; details?: Record<string, unknown> }) {
   const { error } = await admin.from("audit_events").insert({
@@ -42,7 +43,11 @@ export function supabaseRunnerDeps(admin: SupabaseClient, api: PinterestApi, rep
       if (!conn) throw new ReconnectRequired("This workspace is no longer connected to Pinterest.");
       return repo.accessToken(api, conn);
     },
+    async onAuthFailure(job, error) {
+      await repo.markNeedsReconnect(job.workspace_id, error);
+    },
     async loadImage(path) {
+      if (!path) throw new PermanentPublishError("This pin has no image. Add or make one, then publish again.");
       const { data, error } = await admin.storage.from(IMAGE_BUCKET).download(path);
       if (error || !data) throw new Error("Could not read the pin image from storage");
       const ext = path.split(".").pop()?.toLowerCase();
@@ -62,6 +67,7 @@ export function supabaseRunnerDeps(admin: SupabaseClient, api: PinterestApi, rep
         .eq("id", job.draft_id)
         .eq("workspace_id", job.workspace_id);
       await audit(admin, { workspaceId: job.workspace_id, actorId: null, action: "published", draftId: job.draft_id, details: { pin_id: pinId, job_id: job.id, attempt: job.attempts, recovered: viaRecovery } });
+      await notifyJob(admin, job, "pin_published", pinId);
     },
     async fail(job, error, opts) {
       const now = new Date().toISOString();
@@ -82,6 +88,24 @@ export function supabaseRunnerDeps(admin: SupabaseClient, api: PinterestApi, rep
         .eq("workspace_id", job.workspace_id)
         .eq("status", "scheduled");
       await audit(admin, { workspaceId: job.workspace_id, actorId: null, action: "publish_failed", draftId: job.draft_id, details: { error, attempt: job.attempts, possibly_created: opts.uncertain } });
+      await notifyJob(admin, job, "pin_failed", error);
     },
   };
+}
+
+/** In-app notification for a finished publish job (published or failed for good). */
+async function notifyJob(admin: SupabaseClient, job: PublishJob, kind: "pin_published" | "pin_failed", detail: string) {
+  const owner = await workspaceOwner(admin, job.workspace_id).catch(() => null);
+  if (!owner) return;
+  const { data } = await admin.from("pin_drafts").select("title").eq("id", job.draft_id).maybeSingle();
+  const title = (data?.title as string | undefined) || "Your pin";
+  await notify(admin, {
+    ownerId: owner.ownerId,
+    workspaceId: job.workspace_id,
+    kind,
+    title: kind === "pin_published" ? `Published: ${title}` : `Publishing failed: ${title}`,
+    body: kind === "pin_published" ? `Pinterest pin ID ${detail}.` : detail,
+    link: `/w/${owner.slug}/queue${kind === "pin_failed" ? "?tab=failed" : "?tab=history"}`,
+    dedupeKey: `${kind}:${job.id}`,
+  });
 }

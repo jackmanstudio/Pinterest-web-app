@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { PinterestApiError } from "@/lib/pinterest/api";
+import { ReconnectRequired } from "@/lib/pinterest/sync";
 import { getPinterestConfig } from "@/lib/pinterest/config";
 import { publishBlockers, validateRunAt } from "@/lib/workflow/checks";
 import { findExistingPin, runPublishJob, type DraftForPublish, type PublishJob, type RunnerDeps } from "@/lib/workflow/runner";
@@ -130,5 +131,27 @@ describe("publish runner", () => {
     expect(findExistingPin([{ id: "1", title: "a ", description: "b", created_at: "2026-01-01T00:00:00Z" }], d, "2026-01-01T00:00:30Z")?.id).toBe("1");
     expect(findExistingPin([{ id: "1", title: "A", description: "B", created_at: "2025-01-01T00:00:00Z" }], d, "2026-01-01T00:00:00Z")).toBeNull();
     expect(findExistingPin([{ id: "1", title: "A", description: "other" }], d, null)).toBeNull();
+  });
+});
+
+describe("publish runner: permanent failures", () => {
+  it("an expired login fails at once (no retry) and asks the user to reconnect", async () => {
+    const onAuthFailure = vi.fn().mockResolvedValue(undefined);
+    const { deps } = harness({ getAccessToken: vi.fn().mockRejectedValue(new ReconnectRequired("Pinterest access expired. Please reconnect.")), onAuthFailure });
+    expect((await runPublishJob("j1", deps)).status).toBe("failed");
+    expect(vi.mocked(deps.fail).mock.calls[0][2]).toMatchObject({ retry: false, uncertain: false });
+    expect(onAuthFailure).toHaveBeenCalledOnce();
+    expect(deps.createPin).not.toHaveBeenCalled();
+  });
+  it("a 401 from Pinterest while creating the pin is not retried", async () => {
+    const onAuthFailure = vi.fn().mockResolvedValue(undefined);
+    const { deps } = harness({ createPin: vi.fn().mockRejectedValue(new PinterestApiError("Create pin failed (401)", 401)), onAuthFailure });
+    expect((await runPublishJob("j1", deps)).status).toBe("failed");
+    expect(onAuthFailure).toHaveBeenCalledOnce();
+  });
+  it("an invalid board (404) is not retried", async () => {
+    const { deps } = harness({ createPin: vi.fn().mockRejectedValue(new PinterestApiError("Board not found", 404)) });
+    expect((await runPublishJob("j1", deps)).status).toBe("failed");
+    expect(vi.mocked(deps.fail).mock.calls[0][2]).toMatchObject({ retry: false });
   });
 });

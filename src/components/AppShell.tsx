@@ -7,6 +7,7 @@ import { demoSignOut } from "@/lib/auth/demo";
 import { isWorkspaceKind, labelFromSlug } from "@/lib/types";
 import { useWorkspaces } from "./useWorkspaces";
 import { StatusSummary } from "./StatusBar";
+import { NotificationBell } from "./NotificationBell";
 
 type IconName = "home" | "spark" | "library" | "calendar" | "boards" | "check" | "bolt" | "brand" | "chart" | "coin" | "pin" | "tools" | "grid" | "user" | "out" | "menu" | "close";
 
@@ -40,7 +41,7 @@ function Icon({ name, className = "h-[18px] w-[18px]" }: { name: IconName; class
 
 interface Item { section: string; label: string; icon: IconName }
 const GROUPS: { title: string; items: Item[] }[] = [
-  { title: "Create", items: [{ section: "", label: "Studio", icon: "spark" }, { section: "drafts", label: "Pin library", icon: "library" }, { section: "tools", label: "Tools", icon: "tools" }] },
+  { title: "Create", items: [{ section: "", label: "Studio", icon: "spark" }, { section: "bulk", label: "Bulk keywords", icon: "grid" }, { section: "drafts", label: "Pin library", icon: "library" }, { section: "tools", label: "Tools", icon: "tools" }] },
   { title: "Publish", items: [{ section: "publish", label: "Review & publish", icon: "check" }, { section: "calendar", label: "Calendar", icon: "calendar" }, { section: "boards", label: "Boards", icon: "boards" }, { section: "autopilot", label: "Autopilot", icon: "bolt" }] },
   { title: "Insights", items: [{ section: "analytics", label: "Analytics", icon: "chart" }, { section: "usage", label: "Usage & cost", icon: "coin" }] },
   { title: "Setup", items: [{ section: "settings", label: "Brand & categories", icon: "brand" }, { section: "pinterest", label: "Pinterest", icon: "pin" }] },
@@ -218,7 +219,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     <div className="au-body flex min-h-full flex-1">
       {/* Desktop sidebar */}
       <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col overflow-y-auto border-r border-white/[0.07] bg-white/[0.03] py-5 lg:flex">
-        <div className="mb-5 px-5">{brand}</div>
+        <div className="mb-5 flex items-center gap-2 px-5">{brand}<span className="ml-auto">{isSupabaseConfigured && <NotificationBell />}</span></div>
         {nav}
         <div className="h-4 shrink-0" />
       </aside>
@@ -228,7 +229,8 @@ export function AppShell({ children }: { children: ReactNode }) {
         <header className="sticky top-0 z-30 flex items-center gap-3 border-b border-white/[0.07] bg-[#0b0912]/90 px-4 py-2.5 lg:hidden">
           <Link href="/dashboard" aria-label="Pin AI Studio home">{logo("h-8 w-8")}</Link>
           <div className="w-44">{switcher}</div>
-          <button onClick={() => setOpen(true)} className="ml-auto rounded-xl p-2.5 text-white hover:bg-white/10" aria-label="Open menu" aria-expanded={open}>
+          <span className="ml-auto">{isSupabaseConfigured && <NotificationBell />}</span>
+          <button onClick={() => setOpen(true)} className=" rounded-xl p-2.5 text-white hover:bg-white/10" aria-label="Open menu" aria-expanded={open}>
             <Icon name="menu" className="h-5 w-5" />
           </button>
         </header>

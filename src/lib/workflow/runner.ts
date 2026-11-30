@@ -1,4 +1,5 @@
 import { PinterestApiError, type CreatePinBody, type PinterestPin } from "@/lib/pinterest/api";
+import { ReconnectRequired } from "@/lib/pinterest/sync";
 
 export interface PublishJob {
   id: string;
@@ -33,6 +34,8 @@ export interface RunnerDeps {
   succeed(job: PublishJob, pinId: string, viaRecovery: boolean): Promise<void>;
   /** retry=true puts the job back in the queue; false fails it for good. */
   fail(job: PublishJob, error: string, opts: { retry: boolean; uncertain: boolean; retryAt?: string }): Promise<void>;
+  /** The saved Pinterest login stopped working: ask the user to reconnect. */
+  onAuthFailure?(job: PublishJob, error: string): Promise<void>;
 }
 
 export type RunOutcome =
@@ -62,9 +65,28 @@ function isUncertain(err: unknown): boolean {
   return true; // network error / timeout: the request may have landed
 }
 
-function isRetryable(err: unknown): boolean {
+/**
+ * Temporary problems only: rate limits, Pinterest server errors, timeouts and
+ * network errors. Auth failures, a missing board, a bad image or any other 4xx
+ * would fail the same way again, so they stop at once.
+ */
+export function isRetryable(err: unknown): boolean {
+  if (err instanceof ReconnectRequired) return false;
+  if (err instanceof PermanentPublishError) return false;
   if (err instanceof PinterestApiError) return err.status === 429 || err.status >= 500 || err.status === 408;
   return true;
+}
+
+/** A problem with the pin itself (image missing, invalid data): retrying can't fix it. */
+export class PermanentPublishError extends Error {}
+
+/** Max wait between tries, even if Pinterest asks for longer. */
+export const MAX_RETRY_WAIT_SEC = 6 * 60 * 60;
+
+/** Exponential backoff (1, 2, 4 min…), or Pinterest's Retry-After when it sends one. */
+export function retryWaitSec(err: unknown, attemptsUsed: number): number {
+  const asked = err instanceof PinterestApiError && err.retryAfterSec ? err.retryAfterSec : null;
+  return Math.min(MAX_RETRY_WAIT_SEC, asked ?? 60 * 2 ** Math.max(0, attemptsUsed - 1));
 }
 
 /**
@@ -115,8 +137,10 @@ export async function runPublishJob(jobId: string, deps: RunnerDeps, now = () =>
     const message = err instanceof Error ? err.message : "Unknown error";
     const attemptsUsed = job.attempts; // claim() already incremented
     const retry = isRetryable(err) && attemptsUsed < job.max_attempts;
-    const waitSec = err instanceof PinterestApiError && err.retryAfterSec ? err.retryAfterSec : 60 * 2 ** (attemptsUsed - 1);
-    await deps.fail(job, message, { retry, uncertain: isUncertain(err), retryAt: new Date(now() + waitSec * 1000).toISOString() });
+    const waitSec = retryWaitSec(err, attemptsUsed);
+    const uncertain = !(err instanceof ReconnectRequired || err instanceof PermanentPublishError) && isUncertain(err);
+    if ((err instanceof ReconnectRequired || (err instanceof PinterestApiError && err.isAuth)) && deps.onAuthFailure) await deps.onAuthFailure(job, message).catch(() => {});
+    await deps.fail(job, message, { retry, uncertain, retryAt: new Date(now() + waitSec * 1000).toISOString() });
     return retry ? { status: "retrying", error: message } : { status: "failed", error: message };
   }
 }
