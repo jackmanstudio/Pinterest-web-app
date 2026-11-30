@@ -13,9 +13,22 @@ export interface PublishContext {
   boardId: string | null;
 }
 
+/**
+ * The image quality gate: an image the automatic check flagged (blurry, off-topic, artifacts,
+ * duplicate, unreadable) can't be approved or published until it is improved or a person has
+ * looked at it and marked it reviewed. Pins made before the check existed pass.
+ */
+export function imageReviewBlocker(iq: PinDraft["image_quality"] | undefined): string | null {
+  if (!iq || iq.status !== "needs_review" || iq.reviewed_at) return null;
+  const why = iq.problems?.[0] ? ` ${iq.problems[0]}` : "";
+  return `The image needs a look (Visual Quality ${iq.score ?? "?"}/100).${why} Use "Improve image quality", or mark the image as reviewed.`;
+}
+
 /** Reasons a draft can't be scheduled or published yet. Empty list = OK. */
-export function publishBlockers(d: Pick<PinDraft, "status" | "title" | "description" | "alt_text" | "image_status" | "image_path" | "image_source" | "link" | "external_pin_id">, ctx: PublishContext): string[] {
+export function publishBlockers(d: Pick<PinDraft, "status" | "title" | "description" | "alt_text" | "image_status" | "image_path" | "image_source" | "link" | "external_pin_id"> & { image_quality?: PinDraft["image_quality"] }, ctx: PublishContext): string[] {
   const out: string[] = [];
+  const imageGate = imageReviewBlocker(d.image_quality);
+  if (imageGate) out.push(imageGate);
   if (d.status !== "approved") out.push("The pin must be approved first.");
   if (d.external_pin_id) out.push("This pin was already published.");
   if (!d.title.trim()) out.push("Add a title.");

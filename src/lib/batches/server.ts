@@ -126,7 +126,7 @@ async function generateForItem(admin: SupabaseClient, batch: BatchRow, item: Bat
       if (up.error) throw new Error(`Storage upload failed: ${up.error.message}`);
       await admin.from("pin_drafts").update({ image_status: "ready", image_path: path, image_source: image.source }).eq("id", d.id);
       const record = imageQualityRecord(image, brief);
-      await saveImageQuality(admin, d.id, record).catch(() => {});
+      await saveImageQuality(admin, d.id, record, {}).catch(() => null);
       if (record.hash) looks.hashes.push(record.hash);
       if (record.signature) looks.signatures.push(record.signature);
       await ledger.record({ workspace_id: item.workspace_id, kind: "image", provider: image.provider, model: image.model, source: image.source, input_tokens: 0, output_tokens: 0, images: attempts, est_cost_usd: image.est_cost_usd * attempts, status: "ok", error: null });

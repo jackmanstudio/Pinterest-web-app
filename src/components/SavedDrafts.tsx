@@ -7,6 +7,7 @@ import { STATUS_LABELS } from "@/lib/types";
 import { EMPTY_FILTER, filterDrafts, libraryDuplicates, type LibraryFilter } from "@/lib/library/filter";
 import { DraftEditor, draftErrors } from "./DraftEditor";
 import { DraftImage } from "./DraftImage";
+import { ImproveImage } from "./ImageQuality";
 import { useWorkspace } from "./useWorkspace";
 import { useTrendKeywords } from "@/lib/client/useTrendKeywords";
 import { downloadImage as saveImage } from "@/lib/client/download";
@@ -436,6 +437,7 @@ export function SavedDrafts({ kind }: { kind: WorkspaceKind }) {
                       <span className="ml-auto font-medium text-white/45">{new Date(d.created_at).toLocaleDateString()}</span>
                     </div>
                     <p className="truncate text-xs text-white/50" title={`Idea: ${d.idea} · Job ${d.batch_id.slice(0, 8)}`}>Idea: “{d.idea}”</p>
+                    <ImproveImage kind={kind} draft={d} tone="dark" demo={store.mode === "demo"} onChanged={async () => replace(await store.getDraft(d.workspace_id, d.id))} />
                     {d.duplicate_of && <p className="text-xs text-sky-700">Intentional copy of “{drafts.find((x) => x.id === d.duplicate_of)?.title ?? "a deleted pin"}”</p>}
                     {similar.length > 0 && (
                       <p className="rounded-lg bg-amber-50 px-2 py-1 text-xs text-amber-800">

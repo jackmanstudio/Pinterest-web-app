@@ -11,6 +11,8 @@ type Res<T> = { data: T | null; error: DbError | null };
 const LEGACY_DRAFT_COLUMNS =
   "id, workspace_id, category_id, batch_id, idea, angle, concept, title, description, tags, alt_text, image_prompt, image_status, image_path, image_source, status, link, board_id, board_name, review_note, approved_at, scheduled_for, published_at, external_pin_id, source, created_at, updated_at";
 const DRAFT_COLUMNS = `${LEGACY_DRAFT_COLUMNS}, archived_at, duplicate_of`;
+/** Reads also bring the image's Visual Quality record (migration 0019) when the database has it. */
+const QUALITY_DRAFT_COLUMNS = `${DRAFT_COLUMNS}, image_quality`;
 
 /** Workspace columns: the URL slug is `kind` in the app, the DB `kind` column is the niche. */
 const WS_COLUMNS = "id, kind:slug, niche:kind, name, created_at";
@@ -31,9 +33,16 @@ export class SupabaseStore implements Store {
 
   /** Set once the database turns out not to have migration 0008 yet. */
   private legacy = false;
+  /** Set once the database turns out not to have migration 0019 (image_quality) yet. */
+  private noQuality = false;
 
   /** Runs a draft query with the new columns, falling back to the old ones on an older database. */
   private async drafts<T>(q: (cols: string) => PromiseLike<Res<T>>): Promise<T> {
+    if (!this.legacy && !this.noQuality) {
+      const res = await q(QUALITY_DRAFT_COLUMNS);
+      if (!isMissingColumn(res.error)) return check(res);
+      this.noQuality = true;
+    }
     if (!this.legacy) {
       const res = await q(DRAFT_COLUMNS);
       if (!isMissingColumn(res.error)) return check(res);
