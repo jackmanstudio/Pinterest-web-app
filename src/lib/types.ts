@@ -152,6 +152,8 @@ export interface PinDraft extends DraftContent {
   archived_at?: string | null;
   /** The draft this one was intentionally duplicated from. */
   duplicate_of?: string | null;
+  /** Visual Quality record of the current image (score, problems, brief, review state). */
+  image_quality?: ImageQualityInfo | null;
   created_at: string;
   updated_at: string;
 }
@@ -212,4 +214,23 @@ export interface AuditEvent {
   target_id: string | null;
   details: Record<string, unknown>;
   created_at: string;
+}
+
+/** What the app reads from pin_drafts.image_quality (written by the server). */
+export interface ImageQualityInfo {
+  score: number | null;
+  category: string | null;
+  status: "ready" | "needs_review";
+  measured?: number | null;
+  categories?: { id: string; label: string; max: number; points: number | null; note: string }[];
+  problems?: string[];
+  recommendations?: string[];
+  brief?: { style: string; concept: string; composition: string; lighting: string; palette: string; text_overlay: string; variant: number } | null;
+  vision?: { relevance: number; seen: string; artifacts: string[] } | null;
+  alt_text?: string | null;
+  /** Set when a person looked at a "needs review" image and approved it anyway. */
+  reviewed_at?: string | null;
+  /** An improved version waiting for the user to accept or discard it. */
+  candidate?: { path: string; quality: Omit<ImageQualityInfo, "candidate"> } | null;
+  checked_at?: string;
 }

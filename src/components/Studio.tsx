@@ -13,6 +13,7 @@ import { DraftEditor, draftErrors, SourceBadge } from "./DraftEditor";
 import { useWorkspace } from "./useWorkspace";
 import { useTrendKeywords } from "@/lib/client/useTrendKeywords";
 import { AutoPinCard } from "./AutoPinCard";
+import { ImproveImage } from "./ImageQuality";
 import { TrendIdeas } from "./TrendIdeas";
 import { downloadImage } from "@/lib/client/download";
 import { pageContext, type PageInfo } from "@/lib/tools/pageExtract";
@@ -569,6 +570,23 @@ export function Studio({ kind }: { kind: WorkspaceKind }) {
               {auto.drafts.map((d) => (
                 <div key={d.id} className="flex flex-col gap-1.5">
                   <AutoPinCard store={store!} draft={d} design={auto.designs[d.id]} error={auto.imageErrors[d.id]} onRetry={() => retryImage(d)} disabled={busy !== "idle"} template={brand?.pin_template} startedAt={auto.imagesStartedAt} />
+                  {auto.phase === "done" && (
+                    <ImproveImage
+                      kind={kind}
+                      draft={d}
+                      demo={store?.mode === "demo"}
+                      onChanged={async () => {
+                        const fresh = await store!.getDraft(d.workspace_id, d.id);
+                        setAuto((a) => {
+                          if (!a) return a;
+                          const designs = { ...a.designs };
+                          // The detailed check belonged to the old picture; the badge now shows the new one.
+                          if (fresh.image_path !== d.image_path) delete designs[d.id];
+                          return { ...a, drafts: a.drafts.map((x) => (x.id === d.id ? fresh : x)), designs };
+                        });
+                      }}
+                    />
+                  )}
                   {auto.phase === "done" && (
                     <label className="flex cursor-pointer items-center gap-2 self-start text-xs text-zinc-600">
                       <input

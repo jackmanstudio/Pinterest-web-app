@@ -3,7 +3,8 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PageTitle } from "./PageTitle";
 import { PinExport } from "./PinExport";
-import type { WorkspaceKind } from "@/lib/types";
+import type { ImageQualityInfo, WorkspaceKind } from "@/lib/types";
+import { QualityBadge } from "./ImageQuality";
 import { STATUS_LABELS, type DraftStatus } from "@/lib/types";
 import {
   analyzeKeywords,
@@ -56,6 +57,7 @@ interface DraftRow {
   image_url: string | null;
   board_name: string | null;
   scheduled_for: string | null;
+  image_quality?: ImageQualityInfo | null;
 }
 
 const card = "rounded-xl border border-zinc-200 bg-white p-4 text-zinc-900 shadow-sm sm:p-5";
@@ -92,6 +94,7 @@ function pinProblems(d: DraftRow): string[] {
   if (!d.description.trim()) out.push("No description");
   if (!d.alt_text.trim()) out.push("No alt text");
   if (d.link && !/^https?:\/\//i.test(d.link)) out.push("Link is not a web address");
+  if (d.image_quality?.status === "needs_review" && !d.image_quality.reviewed_at) out.push("Image needs review (open it in the Pin library)");
   return out;
 }
 
@@ -540,6 +543,7 @@ export function BulkKeywords({ kind }: { kind: WorkspaceKind }) {
                 <>
                   <div className="mt-4 flex flex-wrap items-center gap-2">
                     <h3 className="text-sm font-semibold">Pins ({detail.drafts.length})</h3>
+                    <ImageProgress drafts={detail.drafts} />
                     <button className={`${btn} bg-zinc-900 text-white`} disabled={Boolean(busy) || readyDrafts.length === 0} onClick={() => submitForReview(readyDrafts.map((d) => d.id))}>
                       {busy === "submit" ? "Sending…" : `Send ${readyDrafts.length} ready pins for review`}
                     </button>
@@ -614,6 +618,7 @@ export function BulkKeywords({ kind }: { kind: WorkspaceKind }) {
                           </label>
                           <div className="space-y-0.5 p-2 text-xs">
                             <p className="line-clamp-2 font-medium text-zinc-900">{d.title || "Untitled"}</p>
+                            <QualityBadge iq={d.image_quality} />
                             <p className="truncate text-zinc-500">{d.idea}</p>
                             <p className="text-zinc-600">{STATUS_LABELS[d.status] ?? d.status}{d.board_name ? ` · ${d.board_name}` : ""}{d.scheduled_for ? ` · ${new Date(d.scheduled_for).toLocaleString()}` : ""}</p>
                             {problems.length > 0 && <p className="text-red-700">{problems.join(" · ")}</p>}
@@ -629,5 +634,21 @@ export function BulkKeywords({ kind }: { kind: WorkspaceKind }) {
         </section>
       )}
     </div>
+  );
+}
+
+/** Image progress for a batch: made, checked, needing review and failed. */
+function ImageProgress({ drafts }: { drafts: DraftRow[] }) {
+  const made = drafts.filter((d) => d.image_status === "ready").length;
+  const processing = drafts.filter((d) => d.image_status === "pending" || d.image_status === "not_generated").length;
+  const failed = drafts.filter((d) => d.image_status === "failed").length;
+  const checked = drafts.filter((d) => d.image_quality?.score != null);
+  const review = checked.filter((d) => d.image_quality!.status === "needs_review" && !d.image_quality!.reviewed_at).length;
+  const avg = checked.length ? Math.round(checked.reduce((n, d) => n + (d.image_quality!.score ?? 0), 0) / checked.length) : null;
+  return (
+    <p className="basis-full text-xs text-zinc-600">
+      Images: {made}/{drafts.length} made{processing ? ` · ${processing} processing` : ""} · {checked.length - review} passed the quality check
+      {review ? ` · ${review} need review` : ""}{failed ? ` · ${failed} failed` : ""}{avg !== null ? ` · average Visual Quality ${avg}/100` : ""}
+    </p>
   );
 }

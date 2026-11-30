@@ -49,6 +49,8 @@ export interface QualityInput {
   nearestDuplicate?: number | null;
   /** True when this pin carries only a small caption on purpose (art, invitations, products). */
   minimalText?: boolean;
+  /** What a vision model saw (relevance, artifacts, painted text); null when it's off or failed. */
+  vision?: { relevance: number; composition: number; subject_clear: boolean; artifacts: string[]; text_in_image: boolean; seen: string } | null;
 }
 
 /** At or below this many differing bits (of 64), two pictures are treated as duplicates. */
@@ -128,8 +130,29 @@ export function visualQuality(q: QualityInput): VisualQuality {
     cats.push({ id: "hierarchy", label: "Visual hierarchy", max: 15, points: f >= 2.2 ? 15 : f >= 1.6 ? 11 : 6, note: "Image-led pin (small caption by design): judged by the focal point" });
   }
 
-  // 4. Relevance (15): needs eyes (or a vision model), so it is not scored by code.
-  cats.push({ id: "relevance", label: "Image relevance", max: 15, points: null, note: "Not measured by code: check the picture shows what the title promises." });
+  // 4. Relevance (15): only scored when a vision model looked at the picture; otherwise left for a person.
+  const v = q.vision ?? null;
+  if (v) {
+    const pts = Math.round((v.relevance / 10) * 15);
+    if (v.relevance < 6) {
+      problems.push(`The picture doesn't clearly show the topic (AI check saw: ${v.seen.replace(/\.$/, "")}).`);
+      recs.push("Improve title-image relevance: show the exact subject of the title.");
+    } else if (!v.subject_clear) {
+      problems.push("The main subject is hard to make out.");
+      recs.push("Use a clearer focal point: one subject, closer, with a softer background.");
+    }
+    cats.push({ id: "relevance", label: "Image relevance", max: 15, points: pts, note: `Vision check: ${v.relevance}/10. Saw: ${v.seen}` });
+  } else {
+    cats.push({ id: "relevance", label: "Image relevance", max: 15, points: null, note: "Not measured: check the picture shows what the title promises." });
+  }
+  if (v?.artifacts.length) {
+    problems.push(`Visible AI artifacts: ${v.artifacts.join(", ")}.`);
+    recs.push("Remake without artifacts: simpler scene, fewer hands and small objects.");
+  }
+  if (v?.text_in_image) {
+    problems.push("The photo has AI-painted letters in it (the real headline is added separately).");
+    recs.push("Remake with no lettering, signs or labels in the scene.");
+  }
 
   // 5. Colour harmony (10).
   if (p) {
@@ -183,7 +206,8 @@ export function visualQuality(q: QualityInput): VisualQuality {
     (p && (p.sharpness < 4 || p.clipped > 0.35 || p.brightness < 0.08 || p.brightness > 0.95)) ||
     (q.resolution !== undefined && q.resolution < 0.6) ||
     (meta && meta.contrast < 3) ||
-    (d !== null && d <= DUPLICATE_BITS);
+    (d !== null && d <= DUPLICATE_BITS) ||
+    (v && (v.relevance < 6 || v.artifacts.length > 0 || v.text_in_image));
   return {
     score,
     category: categoryFor(score),
