@@ -9,7 +9,7 @@ import type { PhotoStats } from "./check";
  * left out of the score instead of being guessed, so the score is never padded.
  */
 
-export type QualityCategoryId = "resolution" | "composition" | "hierarchy" | "relevance" | "colour" | "typography" | "mobile" | "originality";
+export type QualityCategoryId = "resolution" | "composition" | "hierarchy" | "relevance" | "colour" | "typography" | "mobile" | "originality" | "editorial";
 
 export interface QualityCategory {
   id: QualityCategoryId;
@@ -50,7 +50,7 @@ export interface QualityInput {
   /** True when this pin carries only a small caption on purpose (art, invitations, products). */
   minimalText?: boolean;
   /** What a vision model saw (relevance, artifacts, painted text); null when it's off or failed. */
-  vision?: { relevance: number; composition: number; subject_clear: boolean; artifacts: string[]; text_in_image: boolean; seen: string } | null;
+  vision?: { relevance: number; composition: number; subject_clear: boolean; artifacts: string[]; text_in_image: boolean; seen: string; editorial?: number; director_note?: string } | null;
 }
 
 /** At or below this many differing bits (of 64), two pictures are treated as duplicates. */
@@ -196,6 +196,19 @@ export function visualQuality(q: QualityInput): VisualQuality {
       recs.push("Create a different composition so it doesn't repeat another pin.");
     } else if (pts < 10) recs.push("Vary the composition or background a little more from your other pins.");
     cats.push({ id: "originality", label: "Originality and diversity", max: 10, points: pts, note: d === null ? "No other pins to compare yet" : `${d} of 64 bits differ from the closest pin` });
+  }
+
+  // 9. Creative director check (10): premium editorial finish, realism, save-worthy. Only with a vision check.
+  if (v && typeof v.editorial === "number") {
+    const e = v.editorial;
+    const pts = e >= 9 ? 10 : e >= 7 ? 8 : e >= 6 ? 6 : e >= 4 ? 3 : 0;
+    if (e < 6) {
+      problems.push("It doesn't look like premium editorial artwork yet (creative director check).");
+      recs.push(v.director_note?.trim() || "Remake with a stronger creative direction: realistic model and garments, editorial light and deliberate negative space.");
+    } else if (e < 8 && v.director_note?.trim()) recs.push(v.director_note.trim());
+    cats.push({ id: "editorial", label: "Creative director check", max: 10, points: pts, note: `Premium editorial finish ${e}/10${v.director_note ? `. ${v.director_note}` : ""}` });
+  } else {
+    cats.push({ id: "editorial", label: "Creative director check", max: 10, points: null, note: "Not measured: check it looks premium, realistic and something your audience would save." });
   }
 
   const measuredCats = cats.filter((c) => c.points !== null);

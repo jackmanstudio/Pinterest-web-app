@@ -121,7 +121,7 @@ export const LAYOUT_PALETTE: Record<Layout, Exclude<PaletteName, "auto" | "brand
 
 const ANGLE_KICKER: [RegExp, string][] = [
   [/how|tutorial|step|guide/i, "Step-by-step guide"],
-  [/list|roundup|ideas/i, "Ideas worth saving"],
+  [/list|roundup|ideas/i, "The style edit"],
   [/inspir|mood/i, "Inspiration"],
   [/problem|solution|fix/i, "The simple fix"],
   [/season|timely/i, "Seasonal edit"],

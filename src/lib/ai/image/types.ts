@@ -20,5 +20,22 @@ export interface ImageProvider {
 /** Pinterest's recommended 2:3 pin size. */
 export const PIN_IMAGE_SIZE = { width: 1000, height: 1500 } as const;
 
+/**
+ * The size to ask an image model for so the picture already has the pin's shape: about the
+ * same pixel count as 1024×1536 (native HD), both sides multiples of 16, each side within
+ * [256, max]. The compositor then scales it to the exact pin size.
+ */
+export function nativeSize(pin: { width: number; height: number }, max = 1920): { width: number; height: number } {
+  const ratio = pin.height / pin.width;
+  const area = 1024 * 1536;
+  let w = Math.sqrt(area / ratio);
+  let h = w * ratio;
+  const fit = Math.min(1, max / w, max / h);
+  w *= fit;
+  h *= fit;
+  const r16 = (v: number) => Math.max(256, Math.min(max, Math.round(v / 16) * 16));
+  return { width: r16(w), height: r16(h) };
+}
+
 /** Private Supabase Storage bucket; objects live under <workspace_id>/. */
 export const IMAGE_BUCKET = "pin-images";

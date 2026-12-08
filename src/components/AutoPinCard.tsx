@@ -134,7 +134,9 @@ function VisualQualityPanel({ design, onRetry, disabled }: { design: DesignRepor
       <div className="mt-1.5 flex flex-col gap-1.5">
         {design.brief && (
           <p className="text-zinc-500">
-            Style: <span className="text-zinc-700">{design.brief.style}</span> · {design.layout} layout
+            Style: <span className="text-zinc-700">{design.brief.style}</span>
+            {design.brief.direction && <> · Direction: <span className="text-zinc-700">{design.brief.direction}</span></>}
+            {` · ${design.layout} layout`}
           </p>
         )}
         <ul className="flex flex-col gap-0.5">

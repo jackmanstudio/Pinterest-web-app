@@ -1,5 +1,5 @@
 import { ProviderError } from "@/lib/ai/text/types";
-import type { GeneratedImage, ImageProvider } from "./types";
+import { nativeSize, type GeneratedImage, type ImageProvider } from "./types";
 
 /**
  * 2:3 portrait at native HD: 1024×1536 is generated directly (no upscaling) and only
@@ -39,12 +39,14 @@ export class CloudflareImageProvider implements ImageProvider {
     this.name = `Cloudflare ${this.model.replace(/^@cf\/[^/]+\//, "")}`;
   }
 
-  async generate(prompt: string): Promise<GeneratedImage> {
+  async generate(prompt: string, size?: { width: number; height: number }): Promise<GeneratedImage> {
     const f = this.opts.fetchImpl ?? fetch;
     const form = new FormData();
+    // The pin's own shape at native HD (1024×1536 for the default 2:3 pin).
+    const native = size ? nativeSize(size) : CLOUDFLARE_PIN_SIZE;
     form.set("prompt", prompt);
-    form.set("width", String(CLOUDFLARE_PIN_SIZE.width));
-    form.set("height", String(CLOUDFLARE_PIN_SIZE.height));
+    form.set("width", String(native.width));
+    form.set("height", String(native.height));
     let res: Response;
     try {
       res = await f(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(this.opts.accountId)}/ai/run/${this.model}`, {

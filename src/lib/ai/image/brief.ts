@@ -152,6 +152,8 @@ export interface CreativeBrief {
   /** Short key of the look, used to keep a batch varied ("style|composition|lighting"). */
   signature: string;
   variant: number;
+  /** One of the five creative directions (set by the image prompt), e.g. "Premium magazine cover". */
+  direction?: string;
 }
 
 export interface BriefInput {

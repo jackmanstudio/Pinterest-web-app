@@ -2,6 +2,7 @@ import "server-only";
 import sharp from "sharp";
 import { z } from "zod";
 import { LIMITS } from "@/lib/drafts/validation";
+import { categoryDirection, DIRECTOR_CHECKLIST } from "./direction";
 
 /**
  * Looks at a generated photo with a vision model and answers what code can't measure:
@@ -27,6 +28,10 @@ export const VisionSchema = z.object({
   seen: z.string().max(300),
   /** Alt text describing the actual picture. */
   alt_text: z.string().max(LIMITS.alt_text),
+  /** 0-10: the creative director's verdict (premium editorial finish, realism, save-worthy). Optional: older replies lack it. */
+  editorial: z.number().min(0).max(10).optional(),
+  /** Short note from the creative director check on what would make it more premium. */
+  director_note: z.string().max(200).optional(),
 });
 export type VisionReview = z.infer<typeof VisionSchema> & { model: string };
 
@@ -35,6 +40,10 @@ export interface VisionInput {
   title: string;
   keyword?: string;
   description?: string;
+  /** Brand name from the brand settings. */
+  brandName?: string;
+  /** The creative direction this pin was made with, e.g. "Premium magazine cover". */
+  direction?: string;
 }
 
 const SYSTEM = `You are a strict Pinterest art director checking one AI-generated photo before it becomes a pin.
@@ -45,10 +54,21 @@ artifacts: list real visible defects only (distorted or extra fingers, warped fa
 text_in_image: true if the photo contains any letters, words, numbers or fake writing.
 seen: one short sentence of what the picture shows.
 alt_text: 1-2 plain sentences (80-250 characters) describing what is visible (main subject, objects, colours, setting, layout) for someone who can't see it. Use the main keyword once only if it truly describes the picture. Don't start with "image of" or "photo of", don't copy the title, no marketing words.
-Reply with JSON only: {"relevance":n,"composition":n,"subject_clear":bool,"artifacts":[],"text_in_image":bool,"seen":"","alt_text":""}`;
+editorial (0-10): judge it as an experienced luxury fashion creative director with this checklist: ${DIRECTOR_CHECKLIST.join(" ")} 9-10 = premium magazine-campaign quality on every point; 6-8 = good but ordinary or slightly stock-like; 0-5 = generic, artificial-looking, unrealistic garments or anatomy, or off-category.
+director_note: one short sentence on the single change that would make it more premium (empty if none).
+Reply with JSON only: {"relevance":n,"composition":n,"subject_clear":bool,"artifacts":[],"text_in_image":bool,"seen":"","alt_text":"","editorial":n,"director_note":""}`;
 
 function userText(i: VisionInput): string {
-  return [`Pin title: ${i.title}`, i.keyword && `Main keyword: ${i.keyword}`, i.description && `Pin description: ${i.description.slice(0, 400)}`, "Check the attached photo."].filter(Boolean).join("\n");
+  const cat = categoryDirection(`${i.keyword ?? ""} ${i.title}`);
+  return [
+    `Pin title: ${i.title}`,
+    i.keyword && `Main keyword: ${i.keyword}`,
+    i.description && `Pin description: ${i.description.slice(0, 400)}`,
+    i.brandName && `Brand: ${i.brandName.slice(0, 80)} (known for elegant, sophisticated, professionally designed pins)`,
+    i.direction && `Intended creative direction: ${i.direction}`,
+    cat && `Category: ${cat.category}. It should show: ${cat.look}.`,
+    "Check the attached photo.",
+  ].filter(Boolean).join("\n");
 }
 
 /** A small JPEG copy is enough to judge the picture and keeps the call cheap. */
@@ -71,8 +91,11 @@ function parse(raw: unknown): z.infer<typeof VisionSchema> | null {
   if (v && typeof v === "object") {
     const o = v as Record<string, unknown>;
     // Models sometimes send numbers as strings or too-long text; tidy before validating.
-    for (const k of ["relevance", "composition"]) if (typeof o[k] === "string") o[k] = Number(o[k]);
-    for (const k of ["relevance", "composition"]) if (typeof o[k] === "number") o[k] = Math.max(0, Math.min(10, o[k] as number));
+    for (const k of ["relevance", "composition", "editorial"]) if (typeof o[k] === "string") o[k] = Number(o[k]);
+    if (typeof o.editorial !== "number" || !Number.isFinite(o.editorial)) delete o.editorial;
+    if (typeof o.director_note === "string") o.director_note = o.director_note.slice(0, 200);
+    else delete o.director_note;
+    for (const k of ["relevance", "composition", "editorial"]) if (typeof o[k] === "number") o[k] = Math.max(0, Math.min(10, o[k] as number));
     if (typeof o.alt_text === "string") o.alt_text = o.alt_text.trim().slice(0, LIMITS.alt_text);
     if (typeof o.seen === "string") o.seen = o.seen.slice(0, 300);
     if (Array.isArray(o.artifacts)) o.artifacts = o.artifacts.filter((a) => typeof a === "string" && a.trim()).map((a) => String(a).slice(0, 120)).slice(0, 6);

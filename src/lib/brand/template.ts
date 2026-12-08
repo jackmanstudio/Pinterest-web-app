@@ -36,6 +36,56 @@ export const FONT_FILES = [
 /** Rough average glyph width as a share of font size, for line wrapping. */
 const CHAR_WIDTH: Record<TemplateFont, number> = { sans: 0.6, serif: 0.5, display: 0.42 };
 
+export const TEXT_MODES = ["text", "no_text"] as const;
+export type TextMode = (typeof TEXT_MODES)[number];
+export const TEXT_MODE_LABELS: Record<TextMode, string> = { text: "With text on image", no_text: "Without text (clean photo)" };
+
+/** Pin sizes. 2:3 (1000 × 1500) is Pinterest's recommended shape and the default. */
+export const PIN_SIZES = {
+  "2:3": { label: "Standard 2:3", width: 1000, height: 1500, hint: "Recommended by Pinterest" },
+  "1:2.1": { label: "Long 1:2.1", width: 1000, height: 2100, hint: "Tallest before Pinterest crops" },
+  "4:5": { label: "Portrait 4:5", width: 1000, height: 1250, hint: "Also fits Instagram" },
+  "1:1": { label: "Square 1:1", width: 1000, height: 1000, hint: "Shows smaller in the feed" },
+  "9:16": { label: "Story 9:16", width: 1080, height: 1920, hint: "Video-style tall pin" },
+  custom: { label: "Custom size", width: 1000, height: 1500, hint: "Your own width × height" },
+} as const;
+export type PinSizeKey = keyof typeof PIN_SIZES;
+export const PIN_SIZE_KEYS = Object.keys(PIN_SIZES) as [PinSizeKey, ...PinSizeKey[]];
+/** Custom size limits: wide enough for HD, and from square up to 1:2.5 tall (or a slightly wide 5:4). */
+export const SIZE_LIMITS = { min: 600, maxWidth: 2000, maxHeight: 3000, minRatio: 0.8, maxRatio: 2.5 } as const;
+
+/** Why a custom size is not allowed, or null when it's fine. */
+export function sizeProblem(width: number, height: number): string | null {
+  if (!Number.isInteger(width) || !Number.isInteger(height)) return "Use whole numbers of pixels.";
+  if (width < SIZE_LIMITS.min || height < SIZE_LIMITS.min) return `Width and height must be at least ${SIZE_LIMITS.min} px.`;
+  if (width > SIZE_LIMITS.maxWidth) return `Width can be at most ${SIZE_LIMITS.maxWidth} px.`;
+  if (height > SIZE_LIMITS.maxHeight) return `Height can be at most ${SIZE_LIMITS.maxHeight} px.`;
+  const r = height / width;
+  if (r < SIZE_LIMITS.minRatio) return "Too wide: pins should be portrait or square (height at least 0.8 × width).";
+  if (r > SIZE_LIMITS.maxRatio) return "Too tall: Pinterest crops pins taller than about 1:2.5.";
+  return null;
+}
+
+/** The pixel size pins are made at with this template (a bad custom size falls back to 1000 × 1500). */
+export function pinSize(t: Pick<PinTemplate, "size" | "width" | "height">): { width: number; height: number } {
+  if (t.size !== "custom") return { width: PIN_SIZES[t.size].width, height: PIN_SIZES[t.size].height };
+  return sizeProblem(t.width, t.height) ? { width: 1000, height: 1500 } : { width: t.width, height: t.height };
+}
+
+/** "2:3 portrait", "1:1 square"… for prompts and labels. */
+export function shapeLabel({ width, height }: { width: number; height: number }): string {
+  const g = (a: number, b: number): number => (b ? g(b, a % b) : a);
+  const d = g(width, height);
+  const [w, h] = [width / d, height / d];
+  const ratio = w <= 20 && h <= 20 ? `${w}:${h}` : `1:${(height / width).toFixed(2).replace(/0$/, "")}`;
+  return `${ratio} ${height === width ? "square" : height > width ? "portrait" : "landscape"}`;
+}
+
+/** The style actually drawn: "none" when the brand chose pins without text. */
+export function drawnStyle(t: Pick<PinTemplate, "style" | "text_mode">): TemplateStyle {
+  return t.text_mode === "no_text" ? "none" : t.style;
+}
+
 const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/);
 export const PinTemplateSchema = z.object({
   style: z.enum(TEMPLATE_STYLES).catch("auto"),
@@ -46,10 +96,19 @@ export const PinTemplateSchema = z.object({
   handle: z.string().max(40).catch(""),
   /** Supabase Storage path (live) or a data: URL (demo) of a PNG/JPEG logo. */
   logo: z.string().max(400_000).nullable().catch(null),
+  /** "text" = headline drawn on the image; "no_text" = clean photo only (logo still shown if set). */
+  text_mode: z.enum(TEXT_MODES).catch("text"),
+  /** Pin size preset; "custom" uses width × height below. */
+  size: z.enum(PIN_SIZE_KEYS).catch("2:3"),
+  width: z.number().int().catch(1000),
+  height: z.number().int().catch(1500),
 });
 export type PinTemplate = z.infer<typeof PinTemplateSchema>;
 
-export const DEFAULT_TEMPLATE: PinTemplate = { style: "auto", palette: "auto", font: "serif", primary_color: "#b91c1c", text_color: "#ffffff", handle: "", logo: null };
+export const DEFAULT_TEMPLATE: PinTemplate = {
+  style: "auto", palette: "auto", font: "serif", primary_color: "#b91c1c", text_color: "#ffffff", handle: "", logo: null,
+  text_mode: "text", size: "2:3", width: 1000, height: 1500,
+};
 
 /** Accepts anything (including old rows with no template) and returns a valid template. */
 export function readTemplate(raw: unknown): PinTemplate {
@@ -108,6 +167,7 @@ export interface OverlayInput {
 
 /** The layout a pin will get with this template. */
 export function layoutFor(t: PinTemplate, angle: string | undefined, title: string): Layout | null {
+  if (t.text_mode === "no_text") return null;
   if (t.style === "auto") return layoutForAngle(angle, title);
   return (["paper", "framed", "caption", "editorial", "centered"] as string[]).includes(t.style) ? (t.style as Layout) : null;
 }
@@ -129,7 +189,7 @@ function classicSvg({ width: W, height: H, title, template: t, logoHref }: Overl
     `<defs><filter id="lift" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="${8 * s}" stdDeviation="${14 * s}" flood-color="#000" flood-opacity="0.28"/></filter>` +
       `<filter id="glow" x="-5%" y="-20%" width="110%" height="140%"><feDropShadow dx="0" dy="${2 * s}" stdDeviation="${6 * s}" flood-color="#000" flood-opacity="0.55"/></filter></defs>`,
   );
-  if (t.style === "none" || !title.trim()) {
+  if (t.style === "none" || t.text_mode === "no_text" || !title.trim()) {
     if (!logoHref) return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"/>`;
   } else if (t.style === "subtle") {
     // Small, clean caption on a soft fade at the very bottom: the photo stays the hero.
