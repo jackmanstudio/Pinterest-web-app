@@ -86,9 +86,9 @@ export function buildImagePrompt(input: ImagePromptInput): string {
 /** Shape words for the prompt: "Vertical 2:3 portrait", "Square 1:1"… */
 export function shapeWords({ width, height }: { width: number; height: number }): string {
   const r = height / width;
-  const known: [number, string][] = [[1.5, "2:3"], [2.1, "1:2.1"], [1.25, "4:5"], [1, "1:1"], [16 / 9, "9:16"]];
+  const known: [number, string][] = [[1.5, "2:3"], [2.1, "1:2.1"], [1.25, "4:5"], [1, "1:1"], [16 / 9, "9:16"], [0.5625, "16:9"], [0.8, "5:4"]];
   const ratio = known.find(([k]) => Math.abs(k - r) < 0.02)?.[1] ?? `1:${r.toFixed(2)}`;
-  return r > 1.02 ? `Vertical ${ratio} portrait` : r < 0.98 ? `Slightly wide ${ratio}` : `Square ${ratio}`;
+  return r > 1.02 ? `Vertical ${ratio} portrait` : r < 0.7 ? `Wide ${ratio} landscape` : r < 0.98 ? `Slightly wide ${ratio}` : `Square ${ratio}`;
 }
 
 /** The pin's creative brief and the final image prompt written from it. */

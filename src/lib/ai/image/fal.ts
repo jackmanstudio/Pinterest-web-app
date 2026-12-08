@@ -38,7 +38,7 @@ export class FalImageProvider implements ImageProvider {
     const body: Record<string, unknown> = { prompt, num_images: 1, output_format: "jpeg", sync_mode: true };
     // Nano Banana takes an aspect ratio; FLUX models take an explicit size.
     const r = size ? size.height / size.width : 1.5;
-    if (this.model.includes("nano-banana")) body.aspect_ratio = r >= 1.65 ? "9:16" : r >= 1.4 ? "2:3" : r >= 1.15 ? "4:5" : r >= 0.95 ? "1:1" : "5:4";
+    if (this.model.includes("nano-banana")) body.aspect_ratio = r >= 1.65 ? "9:16" : r >= 1.4 ? "2:3" : r >= 1.15 ? "4:5" : r >= 0.95 ? "1:1" : r >= 0.7 ? "5:4" : "16:9";
     else body.image_size = size ? nativeSize(size) : { width: 1024, height: 1536 };
     let res: Response;
     try {

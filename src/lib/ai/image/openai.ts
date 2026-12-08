@@ -34,7 +34,7 @@ export class OpenAIImageProvider implements ImageProvider {
     this.name = `OpenAI ${this.model}`;
   }
 
-  async generate(prompt: string): Promise<GeneratedImage> {
+  async generate(prompt: string, size?: { width: number; height: number }): Promise<GeneratedImage> {
     const f = this.opts.fetchImpl ?? fetch;
     let res: Response;
     try {
@@ -44,7 +44,7 @@ export class OpenAIImageProvider implements ImageProvider {
         body: JSON.stringify({
           model: this.model,
           prompt,
-          size: "1024x1536",
+          size: size && size.width > size.height * 1.1 ? "1536x1024" : size && Math.abs(size.width - size.height) <= size.width * 0.1 ? "1024x1024" : "1024x1536",
           quality: this.quality,
           output_format: "jpeg",
           n: 1,

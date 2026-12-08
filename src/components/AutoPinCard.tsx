@@ -59,9 +59,10 @@ export function AutoPinCard({ store, draft, error, disabled, onRetry, design, te
   }, [store, draft]);
 
   const shown = draft.image_status === "ready" ? url : null;
+  const size = pinSize(readTemplate(template));
   return (
     <article className="flex flex-col overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm">
-      <div className="relative aspect-[2/3] bg-zinc-100">
+      <div className="relative bg-zinc-100" style={{ aspectRatio: `${size.width} / ${size.height}` }}>
         {shown ? (
           // eslint-disable-next-line @next/next/no-img-element -- signed/data URLs, not optimisable
           <img src={shown} alt={draft.alt_text} className="h-full w-full object-contain" />
