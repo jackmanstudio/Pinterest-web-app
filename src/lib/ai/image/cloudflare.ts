@@ -11,6 +11,37 @@ const DAILY_LIMIT = /neuron|quota|allocation|daily (?:free )?limit|limit (?:of|f
  */
 export const CLOUDFLARE_PIN_SIZE = { width: 1024, height: 1536 } as const;
 
+/** Workers AI bills FLUX.2 klein per started 512×512 output tile (26 neurons each, of 10,000 free a day). */
+export const cloudflareTiles = (s: { width: number; height: number }) => Math.ceil(s.width / 512) * Math.ceil(s.height / 512);
+
+/**
+ * The size to generate a pin at on Cloudflare: the pin's shape in as few billed tiles as possible,
+ * but never smaller than the final pin on either side (no upscaling, so no quality loss), else
+ * native HD as before. A 4:5 pin (1000×1250) is made at 1024×1280 (6 tiles) instead of 1120×1408
+ * (9 tiles), a square at 1024×1024 (4 instead of 9). Shapes that can't save without upscaling
+ * (16:9, 9:16) keep their full size.
+ */
+export function cloudflareSize(pin: { width: number; height: number }, max = 1920): { width: number; height: number } {
+  const native = nativeSize(pin, max);
+  const ratio = pin.height / pin.width;
+  // Each side at least the pin's own size (or native, where the model's max side caps it).
+  const minW = Math.min(pin.width, native.width);
+  const minH = Math.min(pin.height, native.height);
+  let best = native;
+  for (let tw = 1; tw <= 4; tw++)
+    for (let th = 1; th <= 4; th++) {
+      const boxW = Math.min(tw * 512, max);
+      const boxH = Math.min(th * 512, max);
+      const w = Math.floor(Math.min(boxW, boxH / ratio) / 16) * 16;
+      const h = Math.floor((w * ratio) / 16) * 16;
+      if (w < 256 || h < 256 || w < minW || h < minH) continue;
+      const c = { width: w, height: h };
+      const better = cloudflareTiles(c) < cloudflareTiles(best) || (cloudflareTiles(c) === cloudflareTiles(best) && w * h > best.width * best.height);
+      if (better) best = c;
+    }
+  return best;
+}
+
 interface Options {
   accountId: string;
   apiToken: string;
@@ -46,7 +77,7 @@ export class CloudflareImageProvider implements ImageProvider {
     const f = this.opts.fetchImpl ?? fetch;
     const form = new FormData();
     // The pin's own shape at native HD (1024×1536 for the default 2:3 pin).
-    const native = size ? nativeSize(size) : CLOUDFLARE_PIN_SIZE;
+    const native = size ? cloudflareSize(size) : CLOUDFLARE_PIN_SIZE;
     form.set("prompt", prompt);
     form.set("width", String(native.width));
     form.set("height", String(native.height));

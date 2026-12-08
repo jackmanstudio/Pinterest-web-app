@@ -32,6 +32,7 @@ interface UsageData {
   budget_usd: number;
   spent_usd: number;
   recent: UsageEntry[];
+  free_today?: { used: number; limit: number; pinsLeft: number; perPin: number; limitHit: boolean; resetsAt: string; active: boolean };
 }
 
 export function Usage({ kind }: { kind: WorkspaceKind }) {
@@ -85,6 +86,25 @@ export function Usage({ kind }: { kind: WorkspaceKind }) {
           </p>
         )}
       </section>
+
+      {data.free_today?.active && (
+        <section className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm" aria-label="Free Cloudflare AI today">
+          <h2 className="text-[15px] font-semibold">Free Cloudflare AI today</h2>
+          <p className="mt-2 text-2xl font-bold tabular-nums">
+            {data.free_today.limitHit ? "Used up" : `About ${data.free_today.pinsLeft} more pins`}{" "}
+            <span className="text-base font-normal text-zinc-500">
+              · ~{data.free_today.used.toLocaleString()} of {data.free_today.limit.toLocaleString()} neurons used
+            </span>
+          </p>
+          <div className="mt-3 h-2 w-full rounded-full bg-zinc-100" role="progressbar" aria-valuenow={Math.round((data.free_today.used / data.free_today.limit) * 100)} aria-valuemin={0} aria-valuemax={100}>
+            <div className={`h-2 rounded-full ${data.free_today.limitHit ? "bg-red-600" : "bg-emerald-600"}`} style={{ width: `${Math.min(100, (data.free_today.used / data.free_today.limit) * 100)}%` }} />
+          </div>
+          <p className="mt-2 text-sm text-zinc-600">
+            Each pin uses about {data.free_today.perPin} of the 10,000 free daily neurons (text, image and its quality check). It resets at{" "}
+            {new Date(data.free_today.resetsAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })} your time (midnight UTC). An estimate; Cloudflare&apos;s dashboard has the exact count.
+          </p>
+        </section>
+      )}
 
       <section id="storage" className="scroll-mt-20 rounded-xl border border-zinc-200 bg-white p-5 shadow-sm">
         <h2 className="text-[15px] font-semibold">Storage · {labelFromSlug(kind)}</h2>

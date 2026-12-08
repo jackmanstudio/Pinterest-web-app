@@ -81,3 +81,40 @@ describe("Cloudflare daily limit detection", () => {
     await expect(other.generateDrafts({ workspace: "w", idea: "wool coat outfits", brand, count: 1 } as never)).rejects.toThrow(/Text generation failed: max_tokens exceeds/);
   });
 });
+
+import { cloudflareSize, cloudflareTiles } from "@/lib/ai/image/cloudflare";
+import { freeAllowanceToday, PIN_NEURONS } from "@/lib/usage/neurons";
+
+describe("more pins from Cloudflare's free daily allowance", () => {
+  it("makes every preset in as few billed tiles as possible, never smaller than the pin", () => {
+    const cases: [number, number, number][] = [
+      [1000, 1500, 6], [1000, 1250, 6], [1000, 1000, 4], [1600, 900, 8], [1080, 1920, 12], [1000, 2100, 8],
+    ];
+    for (const [w, h, tiles] of cases) {
+      const s = cloudflareSize({ width: w, height: h });
+      expect(cloudflareTiles(s), `${w}x${h}`).toBe(tiles);
+      // Never upscaled: 1:2.1 is capped by the model's 1920 px side, as before.
+      if (h <= 1920 && w <= 1920) {
+        expect(s.width).toBeGreaterThanOrEqual(w);
+        expect(s.height).toBeGreaterThanOrEqual(h);
+      }
+      expect(Math.abs(s.height / s.width - h / w)).toBeLessThan(0.02);
+      expect(s.width % 16 + (s.height % 16)).toBe(0);
+    }
+  });
+
+  it("estimates today's use and the pins left", () => {
+    const now = new Date("2026-12-09T10:00:00Z");
+    const row = (o: object) => ({ workspace_id: "w", kind: "text", provider: "Cloudflare llama-3.3-70b-instruct-fp8-fast", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", source: "ai", input_tokens: 1570, output_tokens: 220, images: 0, est_cost_usd: 0, status: "ok", error: null, created_at: "2026-12-09T09:00:00Z", ...o }) as never;
+    const img = row({ kind: "image", provider: "Cloudflare flux-2-klein-4b", model: "@cf/black-forest-labs/flux-2-klein-4b", input_tokens: 0, output_tokens: 0, images: 1 });
+    const yesterday = row({ created_at: "2026-12-08T23:00:00Z" });
+    const t = freeAllowanceToday([row({}), img, yesterday], now);
+    expect(t.used).toBeGreaterThan(250);
+    expect(t.used).toBeLessThan(350);
+    expect(t.pinsLeft).toBe(Math.floor((10_000 - t.used) / PIN_NEURONS));
+    expect(t.resetsAt).toBe("2026-12-10T00:00:00.000Z");
+    const hit = freeAllowanceToday([row({ status: "error", error: "Daily AI limit reached: …" })], now);
+    expect(hit.limitHit).toBe(true);
+    expect(hit.pinsLeft).toBe(0);
+  });
+});
