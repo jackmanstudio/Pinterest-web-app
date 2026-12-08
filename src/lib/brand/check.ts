@@ -31,7 +31,7 @@ export interface DesignReport {
   /** The Visual Quality Score (0-100) with its categories, problems and fixes. */
   quality?: VisualQuality;
   /** The pin's creative brief (style, composition, light…), when the image was AI-made. */
-  brief?: { style: string; concept: string; composition: string; lighting: string; palette: string; textOverlay: string; variant: number };
+  brief?: { style: string; direction?: string; concept: string; composition: string; lighting: string; palette: string; textOverlay: string; variant: number };
   /** Every attempt's score, oldest first, when the image was remade. */
   attempts?: { score: number; problems: string[] }[];
 }

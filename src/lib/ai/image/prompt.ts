@@ -2,6 +2,7 @@ import type { TemplateStyle } from "@/lib/brand/template";
 import { LAYOUT_PALETTE, layoutForAngle, type Layout, type PaletteName } from "@/lib/brand/design";
 import type { WorkspaceNiche } from "@/lib/types";
 import { briefLines, buildCreativeBrief, subjectText, type CreativeBrief } from "./brief";
+import { artDirectionLines, DIRECTIONS, DIRECTION_LABELS, FASHION_AVOID, LAYOUT_DIRECTION, wantsFashionDirection, type CreativeDirection } from "./direction";
 
 /**
  * Builds the final prompt sent to the image model. The draft's image prompt
@@ -31,6 +32,10 @@ export interface ImagePromptInput {
   avoid?: string[];
   /** Extra fixes for this attempt, from the last quality check (e.g. "make the subject larger"). */
   fixes?: string[];
+  /** "no_text" = clean photo pin with no headline drawn on it. */
+  textMode?: "text" | "no_text";
+  /** Pin canvas size (default 1000 × 1500). */
+  size?: { width: number; height: number };
 }
 
 /** Colour stories from the design guide; the photo is styled to match the pin's palette. */
@@ -78,37 +83,57 @@ export function buildImagePrompt(input: ImagePromptInput): string {
   return buildImageRequest(input).prompt;
 }
 
+/** Shape words for the prompt: "Vertical 2:3 portrait", "Square 1:1"… */
+export function shapeWords({ width, height }: { width: number; height: number }): string {
+  const r = height / width;
+  const known: [number, string][] = [[1.5, "2:3"], [2.1, "1:2.1"], [1.25, "4:5"], [1, "1:1"], [16 / 9, "9:16"]];
+  const ratio = known.find(([k]) => Math.abs(k - r) < 0.02)?.[1] ?? `1:${r.toFixed(2)}`;
+  return r > 1.02 ? `Vertical ${ratio} portrait` : r < 0.98 ? `Slightly wide ${ratio}` : `Square ${ratio}`;
+}
+
 /** The pin's creative brief and the final image prompt written from it. */
-export function buildImageRequest({ title, scene, kind, overlay = "auto", angle, palette = "auto", imageStyle, keyword, description, variant = 0, avoid, fixes }: ImagePromptInput): {
+export function buildImageRequest({ title, scene, kind, overlay = "auto", angle, palette = "auto", imageStyle, keyword, description, variant = 0, avoid, fixes, textMode = "text", size = { width: 1000, height: 1500 } }: ImagePromptInput): {
   brief: CreativeBrief;
   prompt: string;
 } {
-  const layout: Layout | null =
-    overlay === "auto" ? layoutForAngle(angle, title) : (["paper", "framed", "caption", "editorial", "centered"] as string[]).includes(overlay) ? (overlay as Layout) : null;
-  const space = layout ? LAYOUT_SPACE[layout] : SPACE[overlay as keyof typeof SPACE];
+  const noText = textMode === "no_text" || overlay === "none";
+  const layout: Layout | null = noText
+    ? null
+    : overlay === "auto" ? layoutForAngle(angle, title) : (["paper", "framed", "caption", "editorial", "centered"] as string[]).includes(overlay) ? (overlay as Layout) : null;
+  const space = noText ? SPACE.none : layout ? LAYOUT_SPACE[layout] : SPACE[overlay as keyof typeof SPACE];
+  // One of the five creative directions: from the layout (or, without text, the pin's place in the batch);
+  // each remake / "Improve" moves to the next direction so it is a genuinely different design.
+  const baseDirection: CreativeDirection = LAYOUT_DIRECTION[layout ?? layoutForAngle(angle, title)];
+  const direction = DIRECTIONS[(DIRECTIONS.indexOf(baseDirection) + variant) % DIRECTIONS.length];
+  const shape = shapeWords(size);
   // A brand palette is kept; with "auto" the first image follows the layout's palette and later attempts vary it.
   const fixed = palette === "auto" || palette === "brand" ? (layout && variant === 0 ? COLOR_STORY[LAYOUT_PALETTE[layout]] : "") : COLOR_STORY[palette];
   // Never quote the title: image models copy quoted words into the picture as (misspelled) text.
   const t = subjectText(title);
-  const sceneText = clean(scene).slice(0, 700) || t;
+  const sceneText = clean(scene).slice(0, 500) || t;
+  // Keyword and title only: descriptions use words like "wear" in other senses.
+  const topic = `${keyword ?? ""} ${title}`;
+  const fashion = wantsFashionDirection(topic, kind === "fashion");
   const brief = buildCreativeBrief({
-    title, scene: sceneText, kind, angle, keyword, description, imageStyle, variant, avoid,
+    title, scene: sceneText, kind, angle, keyword, description, imageStyle, variant, avoid, wholeSubject: fashion,
     paletteStory: fixed ? fixed.replace(/^Colour story:\s*/, "").replace(/\.$/, "") : undefined,
   });
+  brief.direction = DIRECTION_LABELS[direction];
   const medium = brief.style === "artistic_illustration" ? "illustration" : "photo";
+  // The subject comes first and is repeated last: image models weigh the start of a prompt most,
+  // and a long list of style words otherwise wins over what the title actually promises.
   const prompt = [
-    `A clean ${medium === "photo" ? "photograph" : "illustration"} with absolutely no text, lettering or typography anywhere in the image.`,
-    `Vertical 2:3 portrait ${medium} for a Pinterest pin about ${t}. The photo must clearly show this subject.`,
+    `${shape} ${medium} for a Pinterest pin about ${t}, with absolutely no text, lettering or typography anywhere in the image.`,
+    `Main subject, shown clearly and literally exactly as that title describes: ${t}. Everything in the picture must belong to this topic.`,
     `Scene: ${sceneText}`,
-    medium === "photo" ? AESTHETIC[kind] : "",
+    medium === "photo" ? (fashion ? AESTHETIC.fashion : AESTHETIC.macro) : "",
     imageStyle ? `Preferred style for this brand: ${imageStyle.slice(0, 80)}.` : "",
     ...briefLines(brief),
-    "Quality bar: looks like the work of a premium creative agency, polished and intentional, instantly communicates the subject, still reads clearly as a small thumbnail on a phone.",
-    "Make it distinctive and original, not a generic stock photo: one unexpected but tasteful detail, a harmonious, restrained colour palette and a single strong focal point.",
-    "Finish: balanced layout with generous negative space, true-to-life textures, rich but natural colours, tack-sharp focus on the subject, native high resolution, magazine-quality retouching.",
+    ...artDirectionLines({ topic, direction, textMode: noText ? "no_text" : "text", fashion: kind === "fashion", shape: shape.toLowerCase() }),
+    "Finish: premium creative agency quality, polished and original (not generic stock), one strong focal point, tack-sharp, natural colours, reads clearly as a small phone thumbnail.",
     ...(fixes ?? []).slice(0, 4).map((f) => `Fix from the last attempt: ${f}`),
-    space,
-    "Again: no text, letters, words, numbers, captions, headlines, signs, logos, watermarks or signatures; collages, grids, split screens, borders or frames; extra or distorted fingers, hands or faces; clutter, harsh flash, oversaturated colours, heavy gradients, plastic or artificial-looking skin and objects, blur, awkward cropping, cliché stock-photo poses.",
+    noText ? "" : space,
+    `Avoid: any text, letters, numbers, logos or watermarks; collages, grids, split screens or frames; distorted hands, faces or anatomy; clutter; anything unrelated to ${t}${fashion ? `; ${FASHION_AVOID}` : ""}.`,
   ]
     .filter(Boolean)
     .join("\n");

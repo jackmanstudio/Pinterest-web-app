@@ -58,14 +58,15 @@ const STYLE_LOOK: Record<VisualStyle, string> = {
 
 /** Topic → the styles that best communicate it, best first. First matching rule wins. */
 const TOPIC_STYLES: [RegExp, VisualStyle[]][] = [
+  // Clothing first: "cozy fall outfits" is an outfit, not a living room.
+  [/\b(outfits?|fashion|dress(es)?|jackets?|coats?|shoes|sneakers?|jeans|denim|wardrobe|capsule|sweaters?|knitwear|blazers?|skirts?|trousers|boots)\b/i, ["premium_editorial", "lifestyle_photo", "contemporary_design"]],
   [/wedding|bridal|bride|invitation|engagement|anniversary/i, ["luxury_minimal", "premium_editorial", "elegant_typography"]],
   [/wall ?art|art print|painting|drawing|illustrat|poster|wallpaper|tattoo/i, ["artistic_illustration", "contemporary_design", "luxury_minimal"]],
   [/plant|garden|monstera|pothos|fern|cactus|orchid|botanical|flower|floral|succulent|herb|leaf|leaves/i, ["modern_botanical", "lifestyle_photo", "scandinavian_minimal"]],
   [/checklist|step[- ]by[- ]step|tutorial|how to|guide|tips|cheat ?sheet|planner|printable|schedule|routine/i, ["educational_flatlay", "modern_professional", "lifestyle_photo"]],
-  [/living room|bedroom|kitchen|bathroom|interior|home decor|decor|apartment|nursery|shelf|furniture|cozy|cosy/i, ["scandinavian_minimal", "lifestyle_photo", "luxury_minimal"]],
+  [/living room|bedroom|kitchen|bathroom|interior|home decor|decor|apartment|nursery|shelf|furniture/i, ["scandinavian_minimal", "lifestyle_photo", "luxury_minimal"]],
   [/recipe|food|dinner|lunch|breakfast|dessert|cake|cookie|salad|soup|drink|cocktail|coffee|meal|snack|bake|baking/i, ["lifestyle_photo", "product_photo", "educational_flatlay"]],
   [/skincare|makeup|beauty|lipstick|serum|nail|perfume|fragrance|hair ?care/i, ["product_photo", "luxury_minimal", "premium_editorial"]],
-  [/outfit|fashion|dress|wear|style|look|jacket|coat|shoes|sneaker|jeans|wardrobe|capsule/i, ["premium_editorial", "lifestyle_photo", "contemporary_design"]],
   [/travel|trip|destination|beach|city|vacation|holiday|hotel|itinerary/i, ["lifestyle_photo", "premium_editorial", "contemporary_design"]],
   [/business|money|finance|budget|saving|invest|marketing|career|productiv|office|work from home|blog|seo|side hustle/i, ["modern_professional", "educational_flatlay", "contemporary_design"]],
   [/fitness|workout|yoga|gym|health|wellness|self[- ]care|meditat/i, ["lifestyle_photo", "modern_professional", "modern_botanical"]],
@@ -152,6 +153,8 @@ export interface CreativeBrief {
   /** Short key of the look, used to keep a batch varied ("style|composition|lighting"). */
   signature: string;
   variant: number;
+  /** One of the five creative directions (set by the image prompt), e.g. "Premium magazine cover". */
+  direction?: string;
 }
 
 export interface BriefInput {
@@ -169,6 +172,8 @@ export interface BriefInput {
   variant?: number;
   /** Signatures already used by other pins in this batch/account, to avoid repeats. */
   avoid?: string[];
+  /** The subject is a person, outfit or look that must be seen whole (no macro, overhead or tight crops). */
+  wholeSubject?: boolean;
 }
 
 function hash(s: string): number {
@@ -214,13 +219,17 @@ export function buildCreativeBrief(input: BriefInput): CreativeBrief {
   let lighting = "";
   let signature = "";
   for (let tries = 0; tries < 24; tries++, n += 3571) {
-    composition = pick(COMPOSITIONS, n);
+    composition = pick(input.wholeSubject ? COMPOSITIONS.filter((c) => !c.startsWith("tight close-up")) : COMPOSITIONS, n);
     lighting = pick(LIGHTING, n >>> 5);
     signature = `${style}|${COMPOSITIONS.indexOf(composition)}|${LIGHTING.indexOf(lighting)}`;
     if (!avoid.has(signature)) break;
   }
-  const flat = style === "educational_flatlay";
-  const framing = flat ? FRAMING[1] : style === "product_photo" ? pick([FRAMING[2], FRAMING[5], FRAMING[3]], n >>> 9) : pick(FRAMING.filter((f) => !f.startsWith("overhead")), n >>> 9);
+  const flat = style === "educational_flatlay" && !input.wholeSubject;
+  const framing = flat
+    ? FRAMING[1]
+    : input.wholeSubject
+      ? pick([FRAMING[0], FRAMING[3], FRAMING[4], FRAMING[2]], n >>> 9)
+      : style === "product_photo" ? pick([FRAMING[2], FRAMING[5], FRAMING[3]], n >>> 9) : pick(FRAMING.filter((f) => !f.startsWith("overhead")), n >>> 9);
   const background = pick(BACKGROUNDS, n >>> 13);
   const palette = input.paletteStory || pick(PALETTE_STORIES, n >>> 17);
   const mood = /how|tutorial|guide|step|checklist|tips/i.test(`${input.angle} ${input.title}`) ? "clear and helpful" : pick(MOODS.slice(0, 5), n >>> 21);
@@ -249,11 +258,8 @@ export function buildCreativeBrief(input: BriefInput): CreativeBrief {
 /** The art-direction lines the brief adds to the image prompt. */
 export function briefLines(b: CreativeBrief): string[] {
   return [
-    `Creative concept: ${b.concept}.`,
     `Style: ${STYLE_LOOK[b.style]}.`,
-    `Composition: ${b.composition}; ${b.framing}. Focal point: ${b.focalPoint}.`,
-    `Supporting elements: ${b.secondary}. Background: ${b.background}.`,
-    `Lighting: ${b.lighting}. Mood: ${b.mood}, made for ${b.audience}.`,
-    `Colour story: ${b.palette}.`,
+    `Composition: ${b.composition}; ${b.framing}. Focal point: ${b.focalPoint}. Background: ${b.background}.`,
+    `Lighting: ${b.lighting}. Mood: ${b.mood}. Colour story: ${b.palette}.`,
   ];
 }

@@ -113,7 +113,7 @@ export function ImproveImage({ kind, draft, onChanged, tone = "light", demo = fa
                 <figcaption className="font-semibold">{k === "before" ? "Current" : `New${cmp.after.brief ? ` · ${cmp.after.brief.style}` : ""}`}</figcaption>
                 {cmp[k].url ? (
                   // eslint-disable-next-line @next/next/no-img-element -- signed storage URL
-                  <img src={cmp[k].url!} alt={k === "before" ? "Current pin image" : "Improved pin image"} className="aspect-[2/3] w-full rounded-lg object-cover" />
+                  <img src={cmp[k].url!} alt={k === "before" ? "Current pin image" : "Improved pin image"} className="aspect-[2/3] w-full rounded-lg bg-black/10 object-contain" />
                 ) : (
                   <span className="aspect-[2/3] w-full rounded-lg bg-black/10" />
                 )}

@@ -33,7 +33,7 @@ describe("creative brief", () => {
     const b = buildImageRequest({ title: "Linen Summer Outfits", scene: "a woman in linen", kind: "fashion", variant: 1, fixes: ["Use a clearer focal point."] });
     expect(a.brief.signature).not.toBe(b.brief.signature);
     expect(b.prompt).toMatch(/Fix from the last attempt: Use a clearer focal point/);
-    expect(a.prompt).toMatch(/Creative concept:/);
+    expect(a.prompt).toMatch(/Main subject, shown clearly and literally/);
     expect(a.prompt).not.toMatch(/"/);
   });
 

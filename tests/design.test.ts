@@ -19,7 +19,7 @@ describe("premium pin design", () => {
 
   it("splits SEO titles into a short headline and a kicker", () => {
     expect(splitHeadline("Layering a Trench Coat: A Simple 4-Step Guide")).toEqual({ headline: "Layering a Trench Coat", kicker: "A Simple 4-Step Guide", number: null });
-    expect(splitHeadline("7 Autumn Outfits Worth Saving", "List / roundup")).toMatchObject({ headline: "Autumn Outfits Worth Saving", number: "7", kicker: "Ideas worth saving" });
+    expect(splitHeadline("7 Autumn Outfits Worth Saving", "List / roundup")).toMatchObject({ headline: "Autumn Outfits Worth Saving", number: "7", kicker: "The style edit" });
     expect(splitHeadline("Dream Big: Quiet Inspiration for Bold Goals").headline).toBe("Quiet Inspiration for Bold Goals");
   });
 

@@ -1,8 +1,8 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { IMAGE_BUCKET, PIN_IMAGE_SIZE, type GeneratedImage } from "@/lib/ai/image/types";
+import { IMAGE_BUCKET, type GeneratedImage } from "@/lib/ai/image/types";
 import { composePin } from "./compose";
-import { readTemplate, type PinTemplate } from "./template";
+import { drawnStyle, pinSize, readTemplate, type PinTemplate } from "./template";
 import type { DesignReport } from "./check";
 import { nearestHash, visualQuality } from "./quality";
 import { isMissingColumn } from "@/lib/supabase/compat";
@@ -16,6 +16,8 @@ import type { WorkspaceNiche } from "@/lib/types";
 export interface BrandArt {
   template: PinTemplate;
   logo: { bytes: Uint8Array; contentType: string } | null;
+  /** Brand name from the brand settings (used in the art direction checks, never painted into the photo). */
+  brandName?: string;
 }
 
 const MAX_LOGO_BYTES = 300_000;
@@ -30,14 +32,14 @@ export function logoFromDataUrl(url: string | null | undefined): BrandArt["logo"
 
 /** Loads a workspace's pin template and logo (logo must live in that workspace's storage folder). */
 export async function brandArtFor(db: SupabaseClient, workspaceId: string): Promise<BrandArt> {
-  const { data } = await db.from("brand_settings").select("pin_template").eq("workspace_id", workspaceId).maybeSingle();
+  const { data } = await db.from("brand_settings").select("pin_template, brand_name").eq("workspace_id", workspaceId).maybeSingle();
   const template = readTemplate(data?.pin_template);
   let logo: BrandArt["logo"] = null;
   if (template.logo?.startsWith(`${workspaceId}/`)) {
     const dl = await db.storage.from(IMAGE_BUCKET).download(template.logo);
     if (dl.data && dl.data.size <= MAX_LOGO_BYTES) logo = { bytes: new Uint8Array(await dl.data.arrayBuffer()), contentType: dl.data.type || "image/png" };
   }
-  return { template, logo };
+  return { template, logo, brandName: (data?.brand_name as string | undefined)?.trim() || undefined };
 }
 
 export type PinImage = GeneratedImage & { design: DesignReport; hash: string | null; vision?: VisionReview | null };
@@ -49,7 +51,9 @@ export async function brandPinImage(
   art: BrandArt,
   opts: { demo?: boolean; angle?: string; others?: (string | null)[]; minimalText?: boolean; review?: Promise<VisionReview | null> } = {},
 ): Promise<PinImage> {
-  const size = opts.demo ? { width: 600, height: 900 } : PIN_IMAGE_SIZE;
+  const full = pinSize(art.template);
+  const size = opts.demo ? { width: 600, height: Math.round((600 * full.height) / full.width) } : full;
+  const noText = art.template.text_mode === "no_text";
   // Image-led pins (art, invitations, products) get a small caption instead of a big headline,
   // unless the brand picked a fixed style.
   const template = opts.minimalText && art.template.style === "auto" ? { ...art.template, style: "subtle" as const } : art.template;
@@ -58,7 +62,7 @@ export async function brandPinImage(
     composePin({ base: img.bytes, title, template, logo: art.logo, size, quality: opts.demo ? 72 : 93, angle: opts.angle, pagePhoto: img.source === "manual" }),
     (opts.review ?? Promise.resolve(null)).catch(() => null),
   ]);
-  const quality = visualQuality({ ...out.measured, nearestDuplicate: nearestHash(out.hash, opts.others ?? []), minimalText: opts.minimalText, vision });
+  const quality = visualQuality({ ...out.measured, nearestDuplicate: nearestHash(out.hash, opts.others ?? []), minimalText: opts.minimalText || noText, vision });
   const { measured: _m, ...rest } = out;
   void _m;
   return { ...img, ...rest, vision, design: { ...out.design, quality } };
@@ -161,9 +165,9 @@ export function imageQualityRecord(image: { design: DesignReport; hash: string |
     height: q?.height ?? null,
     hash: image.hash,
     signature: brief?.signature ?? null,
-    brief: brief ? { style: brief.styleLabel, concept: brief.concept, composition: brief.composition, lighting: brief.lighting, palette: brief.palette, text_overlay: brief.textOverlay, variant: brief.variant } : null,
+    brief: brief ? { style: brief.styleLabel, direction: brief.direction ?? null, concept: brief.concept, composition: brief.composition, lighting: brief.lighting, palette: brief.palette, text_overlay: brief.textOverlay, variant: brief.variant } : null,
     attempts: image.design.attempts ?? null,
-    vision: image.vision ? { relevance: image.vision.relevance, composition: image.vision.composition, artifacts: image.vision.artifacts, text_in_image: image.vision.text_in_image, seen: image.vision.seen, model: image.vision.model } : null,
+    vision: image.vision ? { relevance: image.vision.relevance, composition: image.vision.composition, editorial: image.vision.editorial ?? null, artifacts: image.vision.artifacts, text_in_image: image.vision.text_in_image, seen: image.vision.seen, model: image.vision.model } : null,
     /** Alt text written from the final picture (applied to the pin when the user hasn't edited it). */
     alt_text: image.vision?.alt_text || null,
     reviewed_at: null as string | null,
@@ -230,24 +234,31 @@ export async function makeAiPinImage(input: {
   maxAttempts?: number;
 }): Promise<{ image: PinImage; attempts: number; brief: CreativeBrief | null }> {
   const briefs: CreativeBrief[] = [];
+  const size = pinSize(input.art.template);
+  // Direction of the image being made now (attempts run one after another), for the vision check.
+  let currentDirection: string | undefined;
   const request = (attempt: number, fixes: string[]) => {
     const r = buildImageRequest({
-      title: input.title, scene: input.scene, kind: input.kind, overlay: input.art.template.style, angle: input.angle, palette: input.art.template.palette,
+      title: input.title, scene: input.scene, kind: input.kind, overlay: drawnStyle(input.art.template), angle: input.angle, palette: input.art.template.palette,
       imageStyle: input.imageStyle, keyword: input.keyword, description: input.description, variant: attempt, avoid: input.looks?.signatures, fixes,
+      textMode: input.art.template.text_mode, size,
     });
     briefs[attempt] = r.brief;
+    currentDirection = r.brief.direction;
     return r.prompt;
   };
   const start = input.startVariant ?? 0;
   const first = request(start, input.fixes ?? []);
   const vision = getVisionProvider();
   const { image, attempts, bestAttempt } = await bestPinImage(
-    (attempt, fixes) => withRetry(() => input.provider.generate(attempt ? request(start + attempt, [...(input.fixes ?? []), ...fixes]) : first, PIN_IMAGE_SIZE)),
+    (attempt, fixes) => withRetry(() => input.provider.generate(attempt ? request(start + attempt, [...(input.fixes ?? []), ...fixes]) : first, size)),
     input.title,
     input.art,
     {
       angle: input.angle, others: input.looks?.hashes, minimalText: briefs[start]?.textOverlay === "minimal", deadline: input.deadline, beforeRetry: input.beforeRetry, maxAttempts: input.maxAttempts,
-      review: vision ? (img) => vision.review({ bytes: img.bytes, title: input.title, keyword: input.keyword, description: input.description }) : undefined,
+      review: vision
+        ? (img) => vision.review({ bytes: img.bytes, title: input.title, keyword: input.keyword, description: input.description, brandName: input.art.brandName, direction: currentDirection })
+        : undefined,
     },
   );
   const brief = briefs[start + bestAttempt] ?? null;
@@ -256,5 +267,5 @@ export async function makeAiPinImage(input: {
 
 /** The brief as shown on the pin card. */
 export function briefSummary(b: CreativeBrief): NonNullable<DesignReport["brief"]> {
-  return { style: b.styleLabel, concept: b.concept, composition: b.composition, lighting: b.lighting, palette: b.palette, textOverlay: b.textOverlay, variant: b.variant };
+  return { style: b.styleLabel, direction: b.direction, concept: b.concept, composition: b.composition, lighting: b.lighting, palette: b.palette, textOverlay: b.textOverlay, variant: b.variant };
 }

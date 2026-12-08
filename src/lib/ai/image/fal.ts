@@ -1,5 +1,5 @@
 import { ProviderError } from "@/lib/ai/text/types";
-import type { GeneratedImage, ImageProvider } from "./types";
+import { nativeSize, type GeneratedImage, type ImageProvider } from "./types";
 
 export const FAL_DEFAULT_MODEL = "blackforestlabs/flux-3/klein/text-to-image";
 
@@ -33,12 +33,13 @@ export class FalImageProvider implements ImageProvider {
     this.name = `fal ${this.model.replace(/\/text-to-image$/, "")}`;
   }
 
-  async generate(prompt: string): Promise<GeneratedImage> {
+  async generate(prompt: string, size?: { width: number; height: number }): Promise<GeneratedImage> {
     const f = this.opts.fetchImpl ?? fetch;
     const body: Record<string, unknown> = { prompt, num_images: 1, output_format: "jpeg", sync_mode: true };
     // Nano Banana takes an aspect ratio; FLUX models take an explicit size.
-    if (this.model.includes("nano-banana")) body.aspect_ratio = "2:3";
-    else body.image_size = { width: 1024, height: 1536 };
+    const r = size ? size.height / size.width : 1.5;
+    if (this.model.includes("nano-banana")) body.aspect_ratio = r >= 1.65 ? "9:16" : r >= 1.4 ? "2:3" : r >= 1.15 ? "4:5" : r >= 0.95 ? "1:1" : "5:4";
+    else body.image_size = size ? nativeSize(size) : { width: 1024, height: 1536 };
     let res: Response;
     try {
       res = await f(`https://fal.run/${this.model}`, {
