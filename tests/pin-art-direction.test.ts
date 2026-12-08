@@ -109,7 +109,8 @@ describe("custom pin size", () => {
 
   it("rejects bad custom sizes and falls back to 1000×1500", () => {
     expect(sizeProblem(300, 450)).toMatch(/at least/);
-    expect(sizeProblem(1500, 1000)).toMatch(/Too wide/);
+    expect(sizeProblem(2000, 1000)).toMatch(/Too wide/);
+    expect(sizeProblem(1500, 1000)).toBeNull();
     expect(sizeProblem(1000, 3000)).toMatch(/Too tall/);
     expect(sizeProblem(1000, 1500)).toBeNull();
     expect(sizeProblem(1000, 2100)).toBeNull();
@@ -211,5 +212,16 @@ describe("image matches the title", () => {
   it("a recipe in a fashion account shows the food, not a model", () => {
     const p = buildImageRequest({ title: "Easy Pumpkin Soup Recipe", scene: "a bowl of pumpkin soup", kind: "fashion" }).prompt;
     expect(p).not.toMatch(/fashion editorial|realistic model|outfit/i);
+  });
+});
+
+describe("landscape 16:9", () => {
+  it("allows 1600 × 900 and names it landscape", async () => {
+    const { sizeProblem, PIN_SIZES, pinSize } = await import("@/lib/brand/template");
+    expect(PIN_SIZES["16:9"]).toMatchObject({ width: 1600, height: 900 });
+    expect(sizeProblem(1600, 900)).toBeNull();
+    expect(sizeProblem(2000, 900)).toMatch(/16:9/);
+    expect(pinSize({ size: "16:9", width: 1600, height: 900 })).toEqual({ width: 1600, height: 900 });
+    expect(shapeWords({ width: 1600, height: 900 })).toBe("Wide 16:9 landscape");
   });
 });

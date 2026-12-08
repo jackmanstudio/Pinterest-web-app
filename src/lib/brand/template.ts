@@ -47,12 +47,13 @@ export const PIN_SIZES = {
   "4:5": { label: "Portrait 4:5", width: 1000, height: 1250, hint: "Also fits Instagram" },
   "1:1": { label: "Square 1:1", width: 1000, height: 1000, hint: "Shows smaller in the feed" },
   "9:16": { label: "Story 9:16", width: 1080, height: 1920, hint: "Video-style tall pin" },
+  "16:9": { label: "Landscape 16:9", width: 1600, height: 900, hint: "Wide image for blogs and YouTube-style pins; shows smaller in the Pinterest feed" },
   custom: { label: "Custom size", width: 1000, height: 1500, hint: "Your own width × height" },
 } as const;
 export type PinSizeKey = keyof typeof PIN_SIZES;
 export const PIN_SIZE_KEYS = Object.keys(PIN_SIZES) as [PinSizeKey, ...PinSizeKey[]];
-/** Custom size limits: wide enough for HD, from a slightly wide 5:4 up to 1:2.1 tall (taller pins get cut off in the feed). */
-export const SIZE_LIMITS = { min: 600, maxWidth: 2000, maxHeight: 3000, minRatio: 0.8, maxRatio: 2.1 } as const;
+/** Custom size limits: from 16:9 landscape (e.g. 1600 × 900) up to 1:2.1 tall (taller pins get cut off in the feed). */
+export const SIZE_LIMITS = { min: 600, maxWidth: 2000, maxHeight: 3000, minRatio: 0.5625, maxRatio: 2.1 } as const;
 
 /** Why a custom size is not allowed, or null when it's fine. */
 export function sizeProblem(width: number, height: number): string | null {
@@ -61,7 +62,7 @@ export function sizeProblem(width: number, height: number): string | null {
   if (width > SIZE_LIMITS.maxWidth) return `Width can be at most ${SIZE_LIMITS.maxWidth} px.`;
   if (height > SIZE_LIMITS.maxHeight) return `Height can be at most ${SIZE_LIMITS.maxHeight} px.`;
   const r = height / width;
-  if (r < SIZE_LIMITS.minRatio) return "Too wide: pins should be portrait or square (height at least 0.8 × width).";
+  if (r < SIZE_LIMITS.minRatio) return "Too wide: the widest allowed shape is 16:9 landscape (for example 1600 × 900).";
   if (r > SIZE_LIMITS.maxRatio) return "Too tall: Pinterest cuts off pins taller than 1:2.1 (for example 1000 × 2100).";
   return null;
 }
@@ -179,8 +180,13 @@ export function overlaySvg(input: OverlayInput): string {
   return classicSvg(input);
 }
 
+/** Text scale: by width for portrait and square pins; a landscape pin scales by its height so the headline doesn't cover it. */
+export function textScale(W: number, H: number): number {
+  return W > H ? (H * 1.05) / 1000 : W / 1000;
+}
+
 function classicSvg({ width: W, height: H, title, template: t, logoHref }: OverlayInput): string {
-  const s = W / 1000;
+  const s = textScale(W, H);
   const family = FONT_FAMILY[t.font];
   const weight = t.font === "sans" ? 700 : 400;
   const parts: string[] = [];
@@ -341,7 +347,7 @@ const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 
 /** Draws one Designer-mix layout. Also returns what it drew, for the design self-check. */
 export function designerSvg({ width: W, height: H, title, template: t, logoHref, angle, photoColor, tone }: OverlayInput, layout: Layout): { svg: string; meta: DesignMeta } {
-  const s = W / 1000;
+  const s = textScale(W, H);
   const pal = resolvePalette(t.palette, t.primary_color, photoColor, LAYOUT_PALETTE[layout]);
   const { headline, kicker, number } = splitHeadline(title, angle);
   const tn = { top: 0.5, middle: 0.5, bottom: 0.5, ...(tone ?? {}) };

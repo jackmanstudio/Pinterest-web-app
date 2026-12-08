@@ -21,7 +21,7 @@ import { pageContext, type PageInfo } from "@/lib/tools/pageExtract";
 import { PIN_STYLES, PIN_STYLE_KEYS, type PinStyle } from "@/lib/drafts/angles";
 import { WorkspaceError } from "./WorkspaceError";
 import { PinExport } from "./PinExport";
-import { readTemplate, type TextMode } from "@/lib/brand/template";
+import { PIN_SIZE_KEYS, PIN_SIZES, pinSize, readTemplate, sizeProblem, type PinSizeKey, type PinTemplate, type TextMode } from "@/lib/brand/template";
 
 /** "" → null (no link); a valid http(s) URL → itself; anything else → false. */
 function normalizeLink(raw: string): string | null | false {
@@ -76,11 +76,14 @@ export function Studio({ kind }: { kind: WorkspaceKind }) {
   const [saveCustom, setSaveCustom] = useState(true);
   const [language, setLanguage] = useState("");
   const [brand, setBrand] = useState<BrandSettings | null>(null);
-  const textMode: TextMode = readTemplate(brand?.pin_template).text_mode;
+  const pinTemplate = readTemplate(brand?.pin_template);
+  const textMode: TextMode = pinTemplate.text_mode;
+  const [customW, setCustomW] = useState("");
+  const [customH, setCustomH] = useState("");
   /** Saved on the account's Pin design, so every image (and Retry / Improve) uses it. */
-  async function setTextMode(mode: TextMode) {
+  async function savePinTemplate(patch: Partial<PinTemplate>) {
     if (!store || !workspace || !brand) return;
-    const next = { ...brand, pin_template: { ...readTemplate(brand.pin_template), text_mode: mode } };
+    const next = { ...brand, pin_template: { ...readTemplate(brand.pin_template), ...patch } };
     setBrand(next);
     try {
       await store.saveBrand(workspace.id, next);
@@ -88,6 +91,13 @@ export function Studio({ kind }: { kind: WorkspaceKind }) {
       setBrand(brand);
       setError({ message: (e as Error).message, retryable: false });
     }
+  }
+  const setTextMode = (mode: TextMode) => savePinTemplate({ text_mode: mode });
+  const customSizeProblem = pinTemplate.size === "custom" && (customW || customH) ? sizeProblem(Number(customW || pinTemplate.width), Number(customH || pinTemplate.height)) : null;
+  function saveCustomSize() {
+    const width = Number(customW || pinTemplate.width);
+    const height = Number(customH || pinTemplate.height);
+    if (!sizeProblem(width, height)) savePinTemplate({ size: "custom", width, height });
   }
   const [count, setCount] = useState(3);
   const [customCount, setCustomCount] = useState(false);
@@ -503,6 +513,43 @@ export function Studio({ kind }: { kind: WorkspaceKind }) {
               value={textMode}
               onChange={(v) => setTextMode(v as TextMode)}
             />
+          </OptRow>
+          <OptRow
+            label="Pin size"
+            htmlFor="pin-size"
+            hint={
+              customSizeProblem
+                ? <span className="text-[#ff8a98]" role="alert">{customSizeProblem}</span>
+                : `Pins will be ${pinSize(pinTemplate).width} × ${pinSize(pinTemplate).height} px. ${pinTemplate.size === "2:3" ? "Default: Pinterest's recommended size." : PIN_SIZES[pinTemplate.size].hint + "."}`
+            }
+          >
+            <GlassSelect
+              id="pin-size"
+              value={pinTemplate.size}
+              onChange={(v) => {
+                const k = v as PinSizeKey;
+                if (k === "custom") {
+                  setCustomW(String(pinTemplate.width));
+                  setCustomH(String(pinTemplate.height));
+                }
+                savePinTemplate({ size: k });
+              }}
+              className="w-full sm:w-64"
+            >
+              {PIN_SIZE_KEYS.map((k) => (
+                <option key={k} value={k}>
+                  {PIN_SIZES[k].label}{k === "custom" ? "" : ` (${PIN_SIZES[k].width}×${PIN_SIZES[k].height})`}{k === "2:3" ? " · default" : ""}
+                </option>
+              ))}
+            </GlassSelect>
+            {pinTemplate.size === "custom" && (
+              <span className="flex items-center gap-2">
+                <input type="number" inputMode="numeric" aria-label="Custom width in pixels" min={600} max={2000} step={10} className="au-field h-10 w-24 px-3 text-sm" value={customW || pinTemplate.width} onChange={(e) => setCustomW(e.target.value)} onBlur={saveCustomSize} />
+                <span className="text-white/40">×</span>
+                <input type="number" inputMode="numeric" aria-label="Custom height in pixels" min={600} max={3000} step={10} className="au-field h-10 w-24 px-3 text-sm" value={customH || pinTemplate.height} onChange={(e) => setCustomH(e.target.value)} onBlur={saveCustomSize} />
+                <span className="text-xs text-white/50">px</span>
+              </span>
+            )}
           </OptRow>
           <OptRow label="Pin type" htmlFor="pin-style" hint={PIN_STYLES[style].hint}>
             <GlassSelect id="pin-style" value={style} onChange={(v) => setStyle(v as PinStyle)} className="w-full sm:w-64">
