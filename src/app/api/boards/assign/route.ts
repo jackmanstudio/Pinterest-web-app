@@ -97,7 +97,9 @@ export async function POST(request: Request) {
     if (rest.length) {
       const p = getTextProvider();
       provider = p.name;
-      if (p.source === "ai" && p.assignBoards) {
+      // Sample boards (no Pinterest boards synced yet) are matched by keywords: an AI call there
+      // would spend the free daily AI allowance on boards that don't exist.
+      if (p.source === "ai" && p.assignBoards && !sample) {
         await assertWithinBudget(ctx.ledger, true);
         try {
           // Long ids (UUIDs) are easy for a model to garble, so the AI sees short keys (p1, p2…)
