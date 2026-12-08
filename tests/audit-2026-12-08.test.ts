@@ -86,17 +86,17 @@ import { cloudflareSize, cloudflareTiles } from "@/lib/ai/image/cloudflare";
 import { freeAllowanceToday, PIN_NEURONS } from "@/lib/usage/neurons";
 
 describe("more pins from Cloudflare's free daily allowance", () => {
-  it("makes every preset in as few billed tiles as possible, never more than 6% smaller", () => {
+  it("makes every preset in as few billed tiles as possible, never smaller than the pin", () => {
     const cases: [number, number, number][] = [
-      [1000, 1500, 6], [1000, 1250, 6], [1000, 1000, 4], [1600, 900, 6], [1080, 1920, 8], [1000, 2100, 8],
+      [1000, 1500, 6], [1000, 1250, 6], [1000, 1000, 4], [1600, 900, 8], [1080, 1920, 12], [1000, 2100, 8],
     ];
     for (const [w, h, tiles] of cases) {
       const s = cloudflareSize({ width: w, height: h });
       expect(cloudflareTiles(s), `${w}x${h}`).toBe(tiles);
-      // 1:2.1 is capped by the model's 1920 px side, as before.
-      if (h <= 1920 && w <= 1920 && h / w < 2) {
-        expect(s.width).toBeGreaterThanOrEqual(w * 0.94);
-        expect(s.height).toBeGreaterThanOrEqual(h * 0.94);
+      // Never upscaled: 1:2.1 is capped by the model's 1920 px side, as before.
+      if (h <= 1920 && w <= 1920) {
+        expect(s.width).toBeGreaterThanOrEqual(w);
+        expect(s.height).toBeGreaterThanOrEqual(h);
       }
       expect(Math.abs(s.height / s.width - h / w)).toBeLessThan(0.02);
       expect(s.width % 16 + (s.height % 16)).toBe(0);

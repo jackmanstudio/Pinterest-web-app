@@ -16,13 +16,17 @@ export const cloudflareTiles = (s: { width: number; height: number }) => Math.ce
 
 /**
  * The size to generate a pin at on Cloudflare: the pin's shape in as few billed tiles as possible,
- * never more than 6% smaller than the pin (so the resize to the pin's size is invisible), else
- * native HD as before. A 4:5 pin is made at 1024×1280 (6 tiles) instead of 1120×1408 (9 tiles),
- * a square at 1024×1024 (4), 16:9 at 1536×864 (6), 9:16 at 1024×1808 (8 instead of 12).
+ * but never smaller than the final pin on either side (no upscaling, so no quality loss), else
+ * native HD as before. A 4:5 pin (1000×1250) is made at 1024×1280 (6 tiles) instead of 1120×1408
+ * (9 tiles), a square at 1024×1024 (4 instead of 9). Shapes that can't save without upscaling
+ * (16:9, 9:16) keep their full size.
  */
 export function cloudflareSize(pin: { width: number; height: number }, max = 1920): { width: number; height: number } {
   const native = nativeSize(pin, max);
   const ratio = pin.height / pin.width;
+  // Each side at least the pin's own size (or native, where the model's max side caps it).
+  const minW = Math.min(pin.width, native.width);
+  const minH = Math.min(pin.height, native.height);
   let best = native;
   for (let tw = 1; tw <= 4; tw++)
     for (let th = 1; th <= 4; th++) {
@@ -30,7 +34,7 @@ export function cloudflareSize(pin: { width: number; height: number }, max = 192
       const boxH = Math.min(th * 512, max);
       const w = Math.floor(Math.min(boxW, boxH / ratio) / 16) * 16;
       const h = Math.floor((w * ratio) / 16) * 16;
-      if (w < 256 || h < 256 || w < pin.width * 0.94 || h < pin.height * 0.94) continue;
+      if (w < 256 || h < 256 || w < minW || h < minH) continue;
       const c = { width: w, height: h };
       const better = cloudflareTiles(c) < cloudflareTiles(best) || (cloudflareTiles(c) === cloudflareTiles(best) && w * h > best.width * best.height);
       if (better) best = c;
