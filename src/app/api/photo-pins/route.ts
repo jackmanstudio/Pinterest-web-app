@@ -13,6 +13,7 @@ import type { UsageEntry } from "@/lib/usage/ledger";
 import { estimateTextCost } from "@/lib/usage/pricing";
 import { WorkspaceSlug } from "@/lib/workspaces/schema";
 import { polishSeo } from "@/lib/seo/polish";
+import { log } from "@/lib/server/log";
 
 export const maxDuration = 120;
 
@@ -57,12 +58,22 @@ export async function POST(request: Request) {
     let model: string | null = null;
     let usage = { input_tokens: 0, output_tokens: 0 };
     let basedOn: "photo" | "topic";
+    const topicsKnown = b.photos.every((p) => photoTopic(p.topic, b.topic));
+    let seen: { pins: PhotoPinText[]; model: string | null; usage: { input_tokens: number; output_tokens: number } } | null = null;
     if (provider.describePhotos) {
-      const r = await provider.describePhotos(
-        { photos: b.photos.map((p) => ({ topic: p.topic })), topic: b.topic, language: b.language, brand: b.brand, trendKeywords: b.trend_keywords },
-        b.photos.map((p) => ({ base64: p.jpeg, mediaType: "image/jpeg" as const })),
-      );
-      ({ pins, model, usage } = r);
+      try {
+        seen = await provider.describePhotos(
+          { photos: b.photos.map((p) => ({ topic: p.topic })), topic: b.topic, language: b.language, brand: b.brand, trendKeywords: b.trend_keywords },
+          b.photos.map((p) => ({ base64: p.jpeg, mediaType: "image/jpeg" as const })),
+        );
+      } catch (err) {
+        // The photo model failed: when every photo has a topic, write from the topics instead of failing.
+        if (!topicsKnown || !(err instanceof ProviderError) || !err.retryable) throw err;
+        log("warn", "photo_pins_vision_fallback", { error: err.message });
+      }
+    }
+    if (seen) {
+      ({ pins, model, usage } = seen);
       basedOn = "photo";
     } else {
       // This text model can't see images: write from each photo's own topic (or the shared one), and say so in the UI.

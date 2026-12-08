@@ -69,14 +69,18 @@ export function hasMainKeyword(title: string, idea: string): boolean {
 
 /** The idea as a headline keyword: Title Case, without trailing filler like "ideas" or "tips", at most ~50 characters. */
 export function mainKeyword(idea: string): string {
-  let words = idea.trim().replace(/[.!?]+$/, "").split(/\s+/);
+  // "How to Style a Wool Coat: 12 Chic Ideas" → the headline before the colon; "(Warm + Stylish)" asides are dropped.
+  let base = idea.trim().replace(/\s*\([^)]*\)?/g, " ").replace(/\s+/g, " ").trim();
+  const head = base.split(/\s*(?::|\s[|–—-]\s)\s*/)[0];
+  if (head.split(/\s+/).length >= 2) base = head;
+  let words = base.replace(/[.!?]+$/, "").split(/\s+/);
   while (words.length > 2 && TRAIL.has(words[words.length - 1].toLowerCase())) words = words.slice(0, -1);
   let out = "";
   for (const w of words) {
     if ((out + " " + w).trim().length > 50) break;
     out = `${out} ${w}`.trim();
   }
-  out = out.replace(/\s+(for|on|with|in|and|to|of|a|the)$/i, "");
+  out = out.replace(/[\s+&,/–—-]+$/, "").replace(/\s+(for|on|with|in|and|to|of|a|the)$/i, "");
   return fixCase(out.split(" ").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" "));
 }
 
@@ -87,8 +91,37 @@ export const MIN_TITLE = 40;
  * idea's main keyword when it lacks it, and short titles are lengthened.
  * Titles are never cut, and never longer than the 100-character limit.
  */
+/** Hooks that say nothing about the pin ("Elegant Christmas Outfits: Create Your Own"). */
+const EMPTY_HOOK = /^(?:create your own(?: look| style)?|elevate your (?:style|look)|elevated style|polish your look|upgrade your (?:style|look|wardrobe)|easy style|stylish ideas|style inspo)$/i;
+const words4 = (s: string) => s.toLowerCase().replace(/[^a-z0-9'\s-]/g, " ").split(/\s+/).filter((w) => (w.length > 1 || /\d/.test(w)) && !SMALL.has(w));
+/** Every content word of `part` already appears in `whole` (so `part` only repeats it). */
+const repeats = (part: string, whole: string) => {
+  const ws = words4(part);
+  const w = whole.toLowerCase();
+  return ws.length > 0 && ws.every((x) => w.includes(x.replace(/s$/, "")));
+};
+
+/** "A: B: B again" → "A: B"; a later colon part that only repeats an earlier one is dropped. */
+export function dedupeTitleParts(title: string): string {
+  const parts = title.split(/\s*:\s*/).filter(Boolean);
+  const kept: string[] = [];
+  for (const p of parts) {
+    const last = kept[kept.length - 1];
+    // "12 Chic: 12 Chic Ideas" → keep the fuller "12 Chic Ideas".
+    if (last && kept.length > 1 && repeats(last, p) && !repeats(p, kept.slice(0, -1).join(" "))) kept[kept.length - 1] = p;
+    else if (!kept.length || !repeats(p, kept.join(" "))) kept.push(p);
+  }
+  const out = kept.join(": ");
+  // A two-part title is only shortened when it stays a full-length title ("…Weeknights: easy meals" stays).
+  return parts.length >= 3 || out.length >= MIN_TITLE ? out : title;
+}
+
 export function ensureSeoTitle(title: string, idea: string, max = 100): string {
-  let t = title.trim();
+  let t = dedupeTitleParts(title.trim());
+  {
+    const [h, ...r] = t.split(":");
+    if (r.length && EMPTY_HOOK.test(r.join(":").trim())) t = h.trim();
+  }
   const [head, ...rest] = t.split(":");
   const hook = rest.join(":").trim();
   if (!hasMainKeyword(t, idea)) {
@@ -99,14 +132,15 @@ export function ensureSeoTitle(title: string, idea: string, max = 100): string {
   if (t.length < MIN_TITLE && hook) {
     // Short "Head: hook" → lead with the full keyword instead of the short head.
     const k = mainKeyword(idea);
-    if (k.length > head.trim().length && `${k}: ${hook}`.length <= max) t = `${k}: ${hook}`;
+    // The full keyword may already say what the hook says ("… That Never Fails" + "Never Fail"): use it alone.
+    if (k.length > head.trim().length) t = repeats(hook, k) && k.length >= MIN_TITLE ? k : `${k}: ${hook}`.length <= max ? `${k}: ${hook}` : t;
   }
   if (t.length < MIN_TITLE) {
     // Lengthen with the idea's own words (never generic filler like "to Save and Try").
     const extra = specificTail(t, idea);
     if (extra && (t + extra).length <= max) t = t + extra;
   }
-  return t;
+  return dedupeTitleParts(t);
 }
 
 const LEAD_IN = /^(?:\d+\s+|the\s+|best\s+|top\s+|how\s+to\s+)+/i;
@@ -124,6 +158,9 @@ export function specificTail(title: string, idea: string): string {
   // Mid-title phrase: joining words stay lower-case ("on a Budget").
   const cap = (s: string) => s.split(" ").map((w) => (SMALL.has(w.toLowerCase()) ? w.toLowerCase() : w.charAt(0).toUpperCase() + w.slice(1))).join(" ");
   if (mod && !t.includes(mod.toLowerCase())) return ` ${cap(mod)}`;
+  // The idea's own subtitle ("…: 12 Chic Ideas") when the title has none yet.
+  const sub = idea.split(":").slice(1).join(":").trim();
+  if (sub && !t.includes(":") && !repeats(sub, t)) return `: ${sub}`;
   const k = mainKeyword(idea);
   if (k && !t.includes(k.toLowerCase())) return t.includes(":") ? ` with ${k}` : `: ${k}`;
   return "";

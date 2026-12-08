@@ -41,7 +41,9 @@ export function Calendar({ kind }: { kind: WorkspaceKind }) {
   const items = useMemo(() => calendarItems(drafts ?? []), [drafts]);
   const zones = useMemo(() => {
     try {
-      return (Intl as unknown as { supportedValuesOf(k: string): string[] }).supportedValuesOf("timeZone");
+      const all = (Intl as unknown as { supportedValuesOf(k: string): string[] }).supportedValuesOf("timeZone");
+      // The browser's own zone (e.g. "UTC") isn't always in the list; without it the picker shows the wrong zone.
+      return all.includes(tz) ? all : [tz, ...all];
     } catch {
       return [tz];
     }

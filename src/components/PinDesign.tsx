@@ -85,7 +85,7 @@ export function PinDesign({ store, workspaceId, brand, sampleTitle, onSaved }: P
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold text-white">Pin design</h2>
-          <p className="text-sm text-white/60">Choose text or a clean photo, the pin size, and the layout. Every new pin image is art-directed as a premium fashion editorial, with five different creative directions per batch.</p>
+          <p className="text-sm text-white/60">Choose text or a clean photo, the pin size, and the layout. Every new pin image is art-directed like a premium magazine shoot (fashion topics as a fashion editorial), with five different creative directions per batch.</p>
         </div>
       </div>
 

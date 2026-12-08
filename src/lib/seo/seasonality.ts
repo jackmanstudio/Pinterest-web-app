@@ -63,6 +63,8 @@ export interface SeasonTiming {
 }
 
 const DAY = 86_400_000;
+/** Whole seasons (not one-day holidays). */
+const BROAD_SEASONS = new Set(["summer", "fall", "winter", "spring"]);
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const mentions = (text: string, w: string) => new RegExp(`(^|[^a-z0-9])${esc(w)}([^a-z0-9]|$)`).test(text);
 
@@ -71,8 +73,7 @@ export function detectEvents(text: string): SeasonEvent[] {
   const t = text.toLowerCase().replace(/[’‘]/g, "'");
   const hits = SEASON_EVENTS.filter((e) => e.words.some((w) => mentions(t, w)));
   // Prefer a holiday over the broad season it falls in.
-  const broad = new Set(["summer", "fall", "winter", "spring"]);
-  return hits.sort((a, b) => Number(broad.has(a.id)) - Number(broad.has(b.id)));
+  return hits.sort((a, b) => Number(BROAD_SEASONS.has(a.id)) - Number(BROAD_SEASONS.has(b.id)));
 }
 
 /** Days from `now` to the nearest peak of the event (this year, last year or next). */
@@ -100,7 +101,9 @@ export function seasonTiming(text: string, now: Date = new Date()): SeasonTiming
     return { status: "peak", event, days, message: `${event.label} is ${days === 0 ? "today" : `in ${days} day${days === 1 ? "" : "s"}`}: last-minute searches only. Next time, post about ${ideal} days ahead.` };
   }
   if (days <= event.lead) {
-    return { status: "ahead", event, days, message: `Good timing: ${event.label} is in ${days} days, while people are still planning.` };
+    // A season is already under way before its peak ("Winter is in 38 days" read wrong in December).
+    const when = BROAD_SEASONS.has(event.id) ? `${event.label} searches peak in ${days} days` : `${event.label} is in ${days} days`;
+    return { status: "ahead", event, days, message: `Good timing: ${when}, while people are still planning.` };
   }
   return {
     status: "off",

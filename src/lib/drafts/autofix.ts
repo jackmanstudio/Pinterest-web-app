@@ -2,7 +2,7 @@ import type { DraftContent } from "@/lib/types";
 import { correctDraftSpelling, correctSpelling } from "./spelling";
 import { LIMITS } from "./validation";
 import { reviewDraft, type QualityCheck, type QualityContext } from "./quality";
-import { ensureSeoTitle, mainKeyword, specificTail, tidyTitle } from "./tidyTitle";
+import { dedupeTitleParts, ensureSeoTitle, mainKeyword, specificTail, tidyTitle } from "./tidyTitle";
 import { GENERIC_PHRASES, splitIdea } from "@/lib/seo/keywords";
 
 /**
@@ -149,7 +149,7 @@ export function autoFixDraft(dIn: DraftContent, link: string | null | undefined,
     if (english) {
       title = tidyTitle(title, idea);
       if (idea) {
-        const plain = title.replace(/[!.]+$/, "");
+        const plain = dedupeTitleParts(title.replace(/[!.]+$/, ""));
         title = ensureSeoTitle(title, idea, 80);
         const k = mainKeyword(idea);
         if (title.length < 40 && k) {

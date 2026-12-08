@@ -18,7 +18,7 @@ import { BRAND_BASE_COLUMNS, BRAND_V8_KEYS, isMissingColumn } from "@/lib/supaba
 import { EMPTY_BRAND, isWorkspaceNiche, type BrandSettings } from "@/lib/types";
 import { assertWithinBudget, BudgetExceededError } from "@/lib/usage/budget";
 import { estimateTextCost } from "@/lib/usage/pricing";
-import { isPermanentGenerationError, retryDelayMs, type BatchItemStatus } from "./keywords";
+import { isDailyLimitError, isPermanentGenerationError, nextDailyReset, retryDelayMs, type BatchItemStatus } from "./keywords";
 
 export interface BatchItemRow {
   id: string;
@@ -43,7 +43,7 @@ interface BatchRow {
   link: string | null;
 }
 
-export type ItemOutcome = { status: "done"; pins: number } | { status: "retrying" | "failed"; error: string } | { status: "skipped" };
+export type ItemOutcome = { status: "done"; pins: number } | { status: "retrying" | "failed"; error: string } | { status: "waiting"; error: string; until: string } | { status: "skipped" };
 
 export async function loadBrand(admin: SupabaseClient, workspaceId: string): Promise<BrandSettings> {
   const sel = (cols: string) => admin.from("brand_settings").select(cols).eq("workspace_id", workspaceId).maybeSingle();
@@ -154,6 +154,21 @@ export async function processBatchItem(admin: SupabaseClient, item: BatchItemRow
     outcome = { status: "done", pins };
   } catch (err) {
     const message = (err instanceof Error ? err.message : "Unknown error").slice(0, 500);
+    if (isDailyLimitError(message)) {
+      // Not this keyword's fault: wait for tomorrow's free allowance instead of failing it (and every
+      // keyword after it). The try doesn't count, and the batch's other waiting keywords wait too.
+      const until = nextDailyReset().toISOString();
+      const note = `Waiting for tomorrow's free AI allowance (resets at midnight UTC). ${message}`.slice(0, 500);
+      await admin
+        .from("keyword_batch_items")
+        .update({ status: "pending", attempts: Math.max(0, item.attempts - 1), last_error: note, locked_at: null, next_attempt_at: until })
+        .eq("id", item.id)
+        .eq("status", "running");
+      await admin.from("keyword_batch_items").update({ next_attempt_at: until }).eq("batch_id", item.batch_id).eq("status", "pending").lt("next_attempt_at", until);
+      log("warn", "batch_daily_limit", { item_id: item.id, batch_id: item.batch_id, until });
+      await finishIfDone(admin, batch);
+      return { status: "waiting", error: note, until };
+    }
     const permanent = err instanceof BudgetExceededError || isPermanentGenerationError(message);
     const retry = !permanent && item.attempts < item.max_attempts;
     await admin
@@ -205,6 +220,8 @@ export async function runBatchWorker(admin: SupabaseClient, opts: { budgetMs: nu
     res.processed++;
     if (out.status === "done") res.done++;
     if (out.status === "failed") res.failed++;
+    // Today's free AI allowance is spent: every other keyword would fail the same way.
+    if (out.status === "waiting") break;
   }
   return res;
 }
