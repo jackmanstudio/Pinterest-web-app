@@ -6,6 +6,9 @@ import { BRAND_SYSTEM, BrandAnalysisSchema, brandUserPrompt, BOARDS_SYSTEM, DRAF
 import { AiAssignmentSetSchema } from "@/lib/boards/automation";
 import { ProviderError, type BoardsOutput, type BrandOutput, type InsightsInput, type InsightsOutput, type PhotoPinsOutput, type TextProvider } from "./types";
 
+/** Cloudflare's free daily allowance is spent (not any other "limit", e.g. a token limit). */
+const DAILY_LIMIT = /neuron|quota|allocation|daily (?:free )?limit|limit (?:of|for) (?:the )?day/i;
+
 export const CLOUDFLARE_TEXT_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 /** Workers AI model that can look at photos (also used for the image vision check). */
 export const CLOUDFLARE_PHOTO_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct";
@@ -113,7 +116,7 @@ export class CloudflareTextProvider implements TextProvider {
     if (!res.ok || body?.success === false) {
       const msg = body?.errors?.map((e) => e.message).filter(Boolean).join("; ") || `HTTP ${res.status}`;
       if (res.status === 401 || res.status === 403) throw new ProviderError("Cloudflare rejected the credentials for text AI. Check CLOUDFLARE_API_TOKEN (needs Workers AI permission).", 502, false);
-      if (res.status === 429 || /neuron|limit|quota/i.test(msg)) throw new ProviderError("Daily AI limit reached: today's free AI allowance is used up. It resets at midnight UTC. Your saved pins are safe and can still be edited.", 429, false);
+      if (res.status === 429 || DAILY_LIMIT.test(msg)) throw new ProviderError(`Daily AI limit reached: today's free AI allowance is used up. It resets at midnight UTC. Your saved pins are safe and can still be edited. (Cloudflare: ${msg.slice(0, 160)})`, 429, false);
       throw new ProviderError(`Text generation failed: ${msg}`, res.status >= 500 ? 503 : 502, res.status >= 500);
     }
     let out = body?.result?.response;
@@ -206,7 +209,7 @@ export class CloudflareTextProvider implements TextProvider {
       const body = (await res.json().catch(() => null)) as { success?: boolean; result?: { response?: unknown; usage?: { prompt_tokens?: number; completion_tokens?: number } }; errors?: { message?: string }[] } | null;
       if (!res.ok || body?.success === false) {
         const msg = body?.errors?.map((e) => e.message).filter(Boolean).join("; ") || `HTTP ${res.status}`;
-        if (res.status === 429 || /neuron|limit|quota/i.test(msg)) throw new ProviderError("Daily AI limit reached: today's free AI allowance is used up. It resets at midnight UTC.", 429, false);
+        if (res.status === 429 || DAILY_LIMIT.test(msg)) throw new ProviderError(`Daily AI limit reached: today's free AI allowance is used up. It resets at midnight UTC. (Cloudflare: ${msg.slice(0, 160)})`, 429, false);
         throw new ProviderError(`Reading the photo failed: ${msg}`, res.status >= 500 ? 503 : 502, true);
       }
       let out = body?.result?.response;

@@ -42,3 +42,42 @@ describe("Cloudflare photo pins (vision model)", () => {
     expect(normalizePhotoPin({ title: "", description: "", tags: [], alt_text: "" })).toBeNull();
   });
 });
+
+import { ensureSeoTitle, mainKeyword, dedupeTitleParts, tidyDrafts } from "@/lib/drafts/tidyTitle";
+import { autoFixDraft } from "@/lib/drafts/autofix";
+import { reviewDraft } from "@/lib/drafts/quality";
+
+describe("titles from ideas that are already full titles (live 2026-12-08)", () => {
+  it("never repeats the subtitle or keeps a broken '(Warm +' keyword", () => {
+    expect(mainKeyword("How to Style a Wool Coat: 12 Chic Ideas")).toBe("How to Style a Wool Coat");
+    expect(mainKeyword("What to Wear Black Friday Shopping (Warm + Stylish)")).toBe("What to Wear Black Friday Shopping");
+    const now = new Date("2026-12-08T12:00:00Z");
+    const t = (idea: string, ai: string) => tidyDrafts([{ title: ai }], idea, "English", now)[0].title;
+    expect(t("How to Style a Wool Coat: 12 Chic Ideas", "How to Style a Wool Coat: 12 Chic Ideas")).toBe("How to Style a Wool Coat: 12 Chic Ideas");
+    expect(t("How to Style a Wool Coat: 12 Chic Ideas", "How to Style a Wool Coat")).toBe("How to Style a Wool Coat: 12 Chic Ideas");
+    expect(t("The Trench Coat Outfit Formula That Never Fails", "Trench Coat Outfit Formula: Never Fail")).toBe("The Trench Coat Outfit Formula That Never Fails");
+    expect(t("What to Wear Black Friday Shopping (Warm + Stylish)", "Warm & Stylish Shopping Day Layers")).not.toContain("(Warm +");
+    expect(t("25 Elegant Christmas Outfits for Every Holiday Party", "Elegant Christmas Outfits: Create Your Own")).toBe("Elegant Christmas Outfits for Every Holiday Party");
+    expect(ensureSeoTitle("Cozy Winter Outfits: 7 Layered Looks for Cold Mornings", "cozy winter outfits for women")).toBe("Cozy Winter Outfits: 7 Layered Looks for Cold Mornings");
+  });
+
+  it("flags titles already saved with a repeat, and Fix all repairs them", () => {
+    expect(dedupeTitleParts("How to Style a Wool Coat: 12 Chic: 12 Chic Ideas")).toBe("How to Style a Wool Coat: 12 Chic Ideas");
+    const idea = "How to Style a Wool Coat: 12 Chic Ideas";
+    const d = { title: "How to Style a Wool Coat: 12 Chic: 12 Chic Ideas", description: "Twelve ways to style a wool coat for winter, from camel coats over knitwear to long black coats with boots for city days.", tags: ["wool coat outfits", "winter coat", "camel coat"], alt_text: "Woman in a camel wool coat", concept: "", image_prompt: "", angle: "" };
+    expect(reviewDraft(d, { idea }).checks.some((c) => c.id === "title-repeat")).toBe(true);
+    const fixed = autoFixDraft(d, "https://example.com", { idea });
+    expect(fixed.content.title).toBe("How to Style a Wool Coat: 12 Chic Ideas");
+    expect(reviewDraft(fixed.content, { idea }).checks.some((c) => c.id === "title-repeat")).toBe(false);
+  });
+});
+
+describe("Cloudflare daily limit detection", () => {
+  const reply = (status: number, message: string) => (async () => new Response(JSON.stringify({ success: false, errors: [{ message }] }), { status })) as unknown as typeof fetch;
+  it("says 'daily limit' only for the real allowance, with Cloudflare's own words kept", async () => {
+    const spent = new CloudflareTextProvider({ accountId: "a", apiToken: "t", fetchImpl: reply(400, "you have used up your daily free allocation of 10,000 neurons") });
+    await expect(spent.generateDrafts({ workspace: "w", idea: "wool coat outfits", brand, count: 1 } as never)).rejects.toThrow(/Daily AI limit reached.*Cloudflare: you have used up/);
+    const other = new CloudflareTextProvider({ accountId: "a", apiToken: "t", fetchImpl: reply(400, "max_tokens exceeds the model limit") });
+    await expect(other.generateDrafts({ workspace: "w", idea: "wool coat outfits", brand, count: 1 } as never)).rejects.toThrow(/Text generation failed: max_tokens exceeds/);
+  });
+});

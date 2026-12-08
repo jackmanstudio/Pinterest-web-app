@@ -536,7 +536,7 @@ export function BulkKeywords({ kind }: { kind: WorkspaceKind }) {
                       <span className={`text-xs font-medium ${ITEM_STYLE[i.status]}`}>{ITEM_LABEL[i.status]}{i.status === "done" ? ` · ${i.pins_made} pins` : ""}</span>
                       {i.attempts > 0 && i.status !== "done" && <span className="text-xs text-zinc-500">try {i.attempts}/{i.max_attempts}</span>}
                       {i.status === "pending" && i.attempts > 0 && <span className="text-xs text-zinc-500">next try {new Date(i.next_attempt_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>}
-                      {i.last_error && i.status !== "done" && <span className="basis-full text-xs text-red-700">{i.last_error}</span>}
+                      {i.last_error && i.status !== "done" && <span className={`basis-full text-xs ${i.last_error.startsWith("Waiting for tomorrow") ? "text-amber-600" : "text-red-700"}`}>{i.last_error}</span>}
                     </li>
                   ))}
                 </ul>

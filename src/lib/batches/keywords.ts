@@ -142,6 +142,16 @@ export function batchActions(status: BatchStatus, failedItems = 0) {
   };
 }
 
+/** The free AI allowance for today is used up: the keyword can run again after it resets (midnight UTC). */
+export function isDailyLimitError(message: string): boolean {
+  return /daily ai limit reached/i.test(message);
+}
+
+/** A few minutes after the next midnight UTC, when Cloudflare's free daily allowance resets. */
+export function nextDailyReset(now = new Date()): Date {
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 5));
+}
+
 /** Errors that will fail again however often we retry (bad input, budget, missing setup). */
 export function isPermanentGenerationError(message: string): boolean {
   return /budget|limit reached|not configured|invalid|not found|402|400|403|unauthori[sz]ed|forbidden/i.test(message);

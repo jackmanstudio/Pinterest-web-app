@@ -1,8 +1,10 @@
+import { dedupeTitleParts } from "./tidyTitle";
 import type { DraftContent } from "@/lib/types";
 import { checkSpelling, correctSpelling } from "./spelling";
 import { LIMITS } from "./validation";
 import { seasonTiming } from "@/lib/seo/seasonality";
 import { GENERIC_PHRASES, splitIdea } from "@/lib/seo/keywords";
+const latin0 = (t: string) => /^[\p{Script=Latin}\d\s\p{P}\p{S}]+$/u.test(t);
 
 export type Severity = "ok" | "info" | "warning" | "error";
 
@@ -75,6 +77,8 @@ export function reviewDraft(d: DraftContent, ctxIn: QualityContext = {}): Qualit
     const hits = ideaKeys.filter((w) => tl.includes(w.replace(/s$/, ""))).length;
     if (hits < (ideaKeys.length >= 3 ? Math.ceil(ideaKeys.length / 2) : 1)) add("SEO", "warning", "title-keyword", `Title doesn't use the main keyword from your idea (“${ideaKeys.slice(0, 3).join(" ")}”); people search with those words.`);
   }
+  if (title && latin0(title) && dedupeTitleParts(title) !== title.replace(/\s*:\s*/g, ": "))
+    add("Proofreading", "warning", "title-repeat", "Title repeats itself after the colon (e.g. “12 Chic: 12 Chic Ideas”). “Fix all issues” removes the repeat.");
   if (title && VAGUE_TITLES.test(title)) add("SEO", "warning", "title-vague", "Title is too vague to match a search; say what the pin is about.");
   // The main keyword should sit in the first 40 characters: that is what shows in search and on phones.
   const primary = ctx.idea ? splitIdea(ctx.idea).head : "";
