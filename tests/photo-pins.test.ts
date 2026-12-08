@@ -12,7 +12,7 @@ vi.mock("@/lib/server/context", () => ({
     }
   },
 }));
-let vision = true;
+let vision: boolean | "fail" = true;
 const seen: { images: number; topics: string[] }[] = [];
 vi.mock("@/lib/ai/text", () => ({
   getTextProvider: () => ({
@@ -23,6 +23,11 @@ vi.mock("@/lib/ai/text", () => ({
       drafts: Array.from({ length: 5 }, (_, i) => ({ angle: "a", concept: "c", title: `Topic pin ${i}`, description: "d", tags: ["t"], alt_text: "made up", image_prompt: "p" })),
     }),
     get describePhotos() {
+      if (vision === "fail")
+        return async () => {
+          const { ProviderError } = await import("@/lib/ai/text/types");
+          throw new ProviderError("Reading the photo failed: HTTP 500", 503, true);
+        };
       return vision
         ? async (input: { photos: { topic: string }[] }, images: unknown[]) => {
             seen.push({ images: images.length, topics: input.photos.map((p) => p.topic) });
@@ -93,5 +98,15 @@ describe("POST /api/photo-pins", () => {
     expect(ok.pins[1].alt_text).toBe("Scarf");
     const none = await POST(req({ workspace: "fashion", brand, photos: [{ jpeg }] }));
     expect(none.status).toBe(422);
+  });
+
+  it("writes from the topics when the photo AI fails, and still reports the error without topics", async () => {
+    vision = "fail";
+    const { POST } = await import("@/app/api/photo-pins/route");
+    const ok = await (await POST(req({ workspace: "fashion", brand, topic: "winter outfits", photos: [{ jpeg }] }))).json();
+    expect(ok.basedOn).toBe("topic");
+    const none = await POST(req({ workspace: "fashion", brand, photos: [{ jpeg }] }));
+    expect(none.status).toBe(503);
+    vision = true;
   });
 });

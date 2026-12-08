@@ -2,11 +2,26 @@ import { z } from "zod";
 import { PIN_ANGLES, anglesFor } from "@/lib/drafts/angles";
 import { DraftContentSchema, LIMITS } from "@/lib/drafts/validation";
 import type { GenerateRequest, GenerateResponse } from "@/lib/types";
-import { BRAND_SYSTEM, BrandAnalysisSchema, brandUserPrompt, BOARDS_SYSTEM, DRAFT_ONE_SYSTEM, INSIGHTS_SYSTEM, InsightsSchema, boardsUserPrompt, draftsUserPrompt, insightsUserPrompt, type BoardsPromptInput, FIX_COPY_SYSTEM, FixCopySchema, fixCopyUserPrompt, type FixCopyInput } from "./prompt";
+import { BRAND_SYSTEM, BrandAnalysisSchema, brandUserPrompt, BOARDS_SYSTEM, DRAFT_ONE_SYSTEM, INSIGHTS_SYSTEM, InsightsSchema, boardsUserPrompt, draftsUserPrompt, insightsUserPrompt, type BoardsPromptInput, FIX_COPY_SYSTEM, FixCopySchema, fixCopyUserPrompt, type FixCopyInput, PHOTO_SYSTEM, PhotoPinSetSchema, photoUserPrompt, type PhotoPinsInput, type PhotoPinText } from "./prompt";
 import { AiAssignmentSetSchema } from "@/lib/boards/automation";
-import { ProviderError, type BoardsOutput, type BrandOutput, type InsightsInput, type InsightsOutput, type TextProvider } from "./types";
+import { ProviderError, type BoardsOutput, type BrandOutput, type InsightsInput, type InsightsOutput, type PhotoPinsOutput, type TextProvider } from "./types";
 
 export const CLOUDFLARE_TEXT_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+/** Workers AI model that can look at photos (also used for the image vision check). */
+export const CLOUDFLARE_PHOTO_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct";
+
+/** Trims one photo pin from a vision reply to Pinterest's limits (tags may come as a comma string). */
+export function normalizePhotoPin(raw: unknown): PhotoPinText | null {
+  const o = (raw ?? {}) as { pins?: unknown[]; pin?: unknown };
+  const x = ((Array.isArray(o.pins) ? o.pins[0] : o.pin && typeof o.pin === "object" ? o.pin : raw) ?? {}) as Record<string, unknown>;
+  const tags = (Array.isArray(x.tags) ? x.tags : String(x.tags ?? "").split(","))
+    .map((t) => String(t).trim().replace(/^#+/, "").trim().toLowerCase())
+    .filter(Boolean)
+    .slice(0, LIMITS.tags);
+  const pin = { title: clip(x.title, LIMITS.title), description: clip(x.description, LIMITS.description), tags, alt_text: clip(x.alt_text, LIMITS.alt_text) };
+  const parsed = PhotoPinSetSchema.safeParse({ pins: [pin] });
+  return parsed.success ? parsed.data.pins[0] : null;
+}
 
 /** What one parallel call returns: a drafts array with a single pin. */
 const OneDraftSchema = z.object({ drafts: z.array(DraftContentSchema).length(1) });
@@ -158,6 +173,59 @@ export class CloudflareTextProvider implements TextProvider {
     const parsed = BrandAnalysisSchema.safeParse(out);
     if (!parsed.success) throw new ProviderError("The AI brand analysis was incomplete. Please retry.", 502, true);
     return { brand: parsed.data, model: this.model, usage };
+  }
+
+  /**
+   * Pin copy that describes what is really in each photo, using Workers AI's vision model
+   * (one call per photo, side by side). Without this the user had to type a topic for every photo.
+   */
+  async describePhotos(input: PhotoPinsInput, images: { base64: string; mediaType: "image/jpeg" }[]): Promise<PhotoPinsOutput> {
+    const f = this.opts.fetchImpl ?? fetch;
+    const model = CLOUDFLARE_PHOTO_MODEL;
+    const one = async (i: number) => {
+      const prompt = photoUserPrompt({ ...input, photos: [input.photos[i] ?? { topic: "" }] });
+      let res: Response;
+      try {
+        res = await f(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(this.opts.accountId)}/ai/run/${model}`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${this.opts.apiToken}`, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            messages: [
+              { role: "system", content: `${PHOTO_SYSTEM}\nReply with JSON only: {"pins":[{"title":"…","description":"…","tags":["…"],"alt_text":"…"}]}` },
+              { role: "user", content: [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: `data:${images[i].mediaType};base64,${images[i].base64}` } }] },
+            ],
+            max_tokens: 900,
+            temperature: 0.6,
+          }),
+          signal: AbortSignal.timeout(60_000),
+        });
+      } catch (e) {
+        if ((e as Error).name === "TimeoutError" || (e as Error).name === "AbortError") throw new ProviderError("The photo AI took longer than 60 seconds and was stopped. Please retry.", 504, true);
+        throw new ProviderError(`Photo AI unreachable: ${(e as Error).message}`, 502, true);
+      }
+      const body = (await res.json().catch(() => null)) as { success?: boolean; result?: { response?: unknown; usage?: { prompt_tokens?: number; completion_tokens?: number } }; errors?: { message?: string }[] } | null;
+      if (!res.ok || body?.success === false) {
+        const msg = body?.errors?.map((e) => e.message).filter(Boolean).join("; ") || `HTTP ${res.status}`;
+        if (res.status === 429 || /neuron|limit|quota/i.test(msg)) throw new ProviderError("Daily AI limit reached: today's free AI allowance is used up. It resets at midnight UTC.", 429, false);
+        throw new ProviderError(`Reading the photo failed: ${msg}`, res.status >= 500 ? 503 : 502, true);
+      }
+      let out = body?.result?.response;
+      if (typeof out === "string") {
+        const m = out.match(/\{[\s\S]*\}/);
+        try {
+          out = JSON.parse(m ? m[0] : out);
+        } catch {
+          throw new ProviderError("The AI reply wasn't valid JSON. Please retry.", 502, true);
+        }
+      }
+      const pin = normalizePhotoPin(out);
+      if (!pin) throw new ProviderError("The AI pin text was incomplete. Please retry.", 502, true);
+      return { pin, usage: { input_tokens: body?.result?.usage?.prompt_tokens ?? 0, output_tokens: body?.result?.usage?.completion_tokens ?? 0 } };
+    };
+    const withOneRetry = (i: number) => one(i).catch((e) => (e instanceof ProviderError && e.retryable ? one(i) : Promise.reject(e)));
+    const results = await Promise.all(images.map((_, i) => withOneRetry(i)));
+    const usage = results.reduce((u, r) => ({ input_tokens: u.input_tokens + r.usage.input_tokens, output_tokens: u.output_tokens + r.usage.output_tokens }), { input_tokens: 0, output_tokens: 0 });
+    return { pins: results.map((r) => r.pin), model, usage };
   }
 
   async fixCopy(input: FixCopyInput) {

@@ -9,6 +9,7 @@ export const TEXT_PRICES: Record<string, { input: number; output: number }> = {
   "claude-haiku-5-5": { input: 0.1, output: 0.5 },
   // Cloudflare Workers AI list price beyond the free daily allowance.
   "@cf/meta/llama-3.3-70b-instruct-fp8-fast": { input: 0.29, output: 2.25 },
+  "@cf/meta/llama-4-scout-17b-16e-instruct": { input: 0.27, output: 0.85 },
 };
 const FALLBACK = { input: 10, output: 50 };
 
