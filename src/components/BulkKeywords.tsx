@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PageTitle } from "./PageTitle";
 import { PinExport } from "./PinExport";
+import { BulkPinFormat } from "./BulkPinFormat";
 import type { ImageQualityInfo, WorkspaceKind } from "@/lib/types";
 import { QualityBadge } from "./ImageQuality";
 import { STATUS_LABELS, type DraftStatus } from "@/lib/types";
@@ -453,8 +454,10 @@ export function BulkKeywords({ kind }: { kind: WorkspaceKind }) {
           )}
         </div>
         <p className="mt-3 rounded-lg bg-zinc-50 px-3 py-2 text-sm ring-1 ring-zinc-200" aria-live="polite">
-          <strong>{analysis.valid}</strong> keywords × <strong>{qtyOk ? qty : "?"}</strong> pins = <strong>{load.pins}</strong> pins · {load.textCalls} AI text calls · {load.images} images (size from your Pin design, 1000×1500 by default){load.pins ? ` · about ${load.estMinutes} min in the background` : ""}
+          <strong>{analysis.valid}</strong> keywords × <strong>{qtyOk ? qty : "?"}</strong> pins = <strong>{load.pins}</strong> pins · {load.textCalls} AI text calls · {load.images} images{load.pins ? ` · about ${load.estMinutes} min in the background` : ""}
         </p>
+
+        <BulkPinFormat kind={kind} />
 
         <label htmlFor="batch-link" className="mt-3 block text-sm font-medium">Destination link <span className="font-normal text-zinc-500">(optional; your website is used if empty)</span></label>
         <input id="batch-link" type="url" value={link} onChange={(e) => setLink(e.target.value)} className={`mt-1 w-full rounded-md border px-3 py-2 text-sm ${linkBad ? "border-red-500" : "border-zinc-300"}`} placeholder="https://yourblog.com/post" aria-invalid={linkBad} />
