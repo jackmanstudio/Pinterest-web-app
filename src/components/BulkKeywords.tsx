@@ -453,7 +453,7 @@ export function BulkKeywords({ kind }: { kind: WorkspaceKind }) {
           )}
         </div>
         <p className="mt-3 rounded-lg bg-zinc-50 px-3 py-2 text-sm ring-1 ring-zinc-200" aria-live="polite">
-          <strong>{analysis.valid}</strong> keywords × <strong>{qtyOk ? qty : "?"}</strong> pins = <strong>{load.pins}</strong> pins · {load.textCalls} AI text calls · {load.images} images (1000×1500, 2:3){load.pins ? ` · about ${load.estMinutes} min in the background` : ""}
+          <strong>{analysis.valid}</strong> keywords × <strong>{qtyOk ? qty : "?"}</strong> pins = <strong>{load.pins}</strong> pins · {load.textCalls} AI text calls · {load.images} images (size from your Pin design, 1000×1500 by default){load.pins ? ` · about ${load.estMinutes} min in the background` : ""}
         </p>
 
         <label htmlFor="batch-link" className="mt-3 block text-sm font-medium">Destination link <span className="font-normal text-zinc-500">(optional; your website is used if empty)</span></label>

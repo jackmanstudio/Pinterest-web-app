@@ -83,7 +83,6 @@ export function buildImagePrompt(input: ImagePromptInput): string {
   return buildImageRequest(input).prompt;
 }
 
-/** The pin's creative brief and the final image prompt written from it. */
 /** Shape words for the prompt: "Vertical 2:3 portrait", "Square 1:1"… */
 export function shapeWords({ width, height }: { width: number; height: number }): string {
   const r = height / width;
@@ -92,6 +91,7 @@ export function shapeWords({ width, height }: { width: number; height: number })
   return r > 1.02 ? `Vertical ${ratio} portrait` : r < 0.98 ? `Slightly wide ${ratio}` : `Square ${ratio}`;
 }
 
+/** The pin's creative brief and the final image prompt written from it. */
 export function buildImageRequest({ title, scene, kind, overlay = "auto", angle, palette = "auto", imageStyle, keyword, description, variant = 0, avoid, fixes, textMode = "text", size = { width: 1000, height: 1500 } }: ImagePromptInput): {
   brief: CreativeBrief;
   prompt: string;
@@ -117,7 +117,8 @@ export function buildImageRequest({ title, scene, kind, overlay = "auto", angle,
   });
   brief.direction = DIRECTION_LABELS[direction];
   const medium = brief.style === "artistic_illustration" ? "illustration" : "photo";
-  const topic = `${keyword ?? ""} ${title} ${description ?? ""}`;
+  // Keyword and title only: descriptions use words like "wear" in other senses.
+  const topic = `${keyword ?? ""} ${title}`;
   const fashion = kind === "fashion" || isFashionTopic(topic);
   const prompt = [
     `A clean ${medium === "photo" ? "photograph" : "illustration"} with absolutely no text, lettering or typography anywhere in the image.`,

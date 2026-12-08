@@ -21,18 +21,31 @@ export const DIRECTION_LABELS: Record<CreativeDirection, string> = {
   campaign: "Contemporary advertising campaign",
 };
 
-/** What each direction changes: composition, camera, light and colour, not just the headline. */
+/**
+ * What each direction changes: composition, camera, light and colour, not just the headline.
+ * Where the headline goes is decided by the layout (separate prompt line), never here, so a
+ * direction never asks for headline space on a no-text pin or on the wrong side of the frame.
+ */
 const DIRECTION_LOOK: Record<CreativeDirection, string> = {
   luxury_editorial:
     "luxury fashion editorial: full-bleed photograph, model placed asymmetrically on one third, cinematic natural daylight with soft architectural shadows, warm ivory, champagne and taupe tones with one rich accent",
   magazine_cover:
-    "premium magazine cover: confident three-quarter or full-length portrait, strong eye line, clean sophisticated backdrop, polished studio-meets-daylight light, generous calm space at the top for an oversized masthead-style headline",
+    "premium magazine cover: confident three-quarter or full-length portrait, strong eye line, clean sophisticated backdrop, polished studio-meets-daylight light",
   minimal_luxury:
     "minimalist luxury photograph: one hero subject, very few elements, deliberate negative space, refined fabric texture and detail, quiet expensive palette, soft even light",
   lookbook:
     "sophisticated fashion lookbook: full outfit clearly visible head to toe, styled like a designer lookbook page, structured pose that shows silhouette and fit, coordinated colour story across the outfit",
   campaign:
     "contemporary advertising campaign: bold art-directed composition, dynamic pose or movement, striking location or architecture, confident modern colour accent, editorial yet energetic",
+};
+
+/** The same five directions for topics that aren't fashion (recipes, decor, travel…): no models or outfits. */
+const DIRECTION_LOOK_GENERAL: Record<CreativeDirection, string> = {
+  luxury_editorial: "luxury editorial: full-bleed photograph, subject placed asymmetrically on one third, cinematic natural daylight with soft architectural shadows, warm refined tones with one rich accent",
+  magazine_cover: "premium magazine cover: one bold, confident hero subject, strong clean composition, sophisticated backdrop, polished light",
+  minimal_luxury: "minimalist luxury photograph: one hero subject, very few elements, deliberate negative space, refined texture and detail, quiet expensive palette, soft even light",
+  lookbook: "curated lookbook: the subject shown complete and clearly, styled like a designer catalogue page, orderly arrangement with a coordinated colour story",
+  campaign: "contemporary advertising campaign: bold art-directed composition, a sense of movement or a striking setting, confident modern colour accent, editorial yet energetic",
 };
 
 /** Each Designer-mix layout carries one direction, so the photo and the typography match. */
@@ -49,29 +62,35 @@ export function directionFor(layout: Layout | null, position = 0): CreativeDirec
   return layout ? LAYOUT_DIRECTION[layout] : DIRECTIONS[Math.abs(position) % DIRECTIONS.length];
 }
 
-/** Category-specific art direction, first match wins. */
-const CATEGORY_RULES: [RegExp, string, string][] = [
-  [/wedding guest|guest (dress|outfit)|occasion ?wear/i, "Wedding guest", "refined occasionwear, elegant venue or garden location, sophisticated styling, graceful pose"],
-  [/evening|gown|cocktail dress|party dress|prom|formal/i, "Evening wear", "elegant silhouettes, beautiful fabric movement, luxury occasionwear photography, soft glamorous light"],
-  [/dress|dresses|skirt|maxi|midi/i, "Dresses", "elegant silhouette, fabric movement and drape, the full dress clearly visible, occasion-appropriate setting"],
-  [/denim|jeans|jean jacket|chambray/i, "Denim", "contemporary denim styling, effortless outfits, true denim texture and wash, modern editorial photography"],
-  [/street ?style|streetwear|urban|city outfit/i, "Street style", "confident styling, urban architecture, dynamic street composition, candid movement"],
-  [/work ?wear|office|business casual|workwear|blazer|suit|professional/i, "Workwear", "polished outfits, structured silhouettes, tailored fit, sophisticated professional environment"],
-  [/fall|autumn|winter|spring|summer|holiday|christmas|season/i, "Seasonal outfits", "season-specific clothing and fabrics, colours of the season, atmospheric background and light that match the season"],
-  [/bag|handbag|purse|tote|jewel|necklace|earring|ring|bracelet|watch|belt|scarf|sunglasses|hat|shoe|heel|boot|sneaker|accessor/i, "Accessories", "premium close-up product photography, beautiful arrangement, refined detail and material texture, the accessory is the clear hero"],
-  [/hair|hairstyle|braid|bun|ponytail|curls|bob|updo/i, "Hair", "the hairstyle clearly visible from an attractive angle, realistic hair texture and shine, simple background that doesn't compete"],
-  [/beauty|makeup|skincare|lipstick|nail|blush|eyeshadow|serum/i, "Beauty", "detailed beauty photography, sophisticated colour palette, natural skin texture, the product or look clearly visible"],
-  [/outfit|fashion|look|wear|style|wardrobe|capsule|coat|jacket|sweater|knit|trouser|pants|top|blouse/i, "Fashion & clothing", "beautiful outfit styling, editorial model, sophisticated fashion composition, every garment realistic and well fitted"],
+/** Clothing words: a season or occasion only counts as a fashion topic next to one of these. */
+const CLOTHING = /\b(outfits?|fashion|clothes|clothing|wear|wardrobe|capsule wardrobe|dress(es)?|skirts?|coats?|jackets?|sweaters?|knitwear|cardigans?|trousers|blouses?|jeans|denim|blazers?|streetwear|workwear)\b/i;
+/** Words that make a topic fashion, hair or beauty on their own ("onion rings" and "tea bags" don't). */
+const FASHION_WORDS = /\b(jewel(le)?ry|handbags?|hairstyles?|haircuts?|braids?|updos?|makeup|make-up|lipsticks?|nail art|eyeshadow|skincare|accessories|sneakers|heels)\b/i;
+
+/** Category-specific art direction, first match wins. Whole words only ("spring" is not "ring"). */
+const CATEGORY_RULES: [RegExp, string, string, boolean?][] = [
+  [/\bwedding guests?\b|\bguest (dress(es)?|outfits?)\b|\boccasion ?wear\b/i, "Wedding guest", "refined occasionwear, elegant venue or garden location, sophisticated styling, graceful pose"],
+  [/\b(evening (dress(es)?|gowns?|wear|looks?|outfits?)|gowns?|cocktail dress(es)?|party dress(es)?|prom dress(es)?|formal (dress(es)?|wear|outfits?))\b/i, "Evening wear", "elegant silhouettes, beautiful fabric movement, luxury occasionwear photography, soft glamorous light"],
+  [/\b(dress(es)?|skirts?|maxi|midi)\b/i, "Dresses", "elegant silhouette, fabric movement and drape, the full dress clearly visible, occasion-appropriate setting"],
+  [/\b(denim|jeans|jean jackets?|chambray)\b/i, "Denim", "contemporary denim styling, effortless outfits, true denim texture and wash, modern editorial photography"],
+  [/\b(street ?style|streetwear|city outfits?|urban outfits?)\b/i, "Street style", "confident styling, urban architecture, dynamic street composition, candid movement"],
+  [/\b(work ?wear|office (outfits?|looks?|wear|style)|business casual|work outfits?|blazers?|pant ?suits?|suits? for women)\b/i, "Workwear", "polished outfits, structured silhouettes, tailored fit, sophisticated professional environment"],
+  // Seasonal only with clothing words: "summer salad" stays a recipe.
+  [/\b(fall|autumn|winter|spring|summer|holiday|christmas|seasonal|eid)\b/i, "Seasonal outfits", "season-specific clothing and fabrics, colours of the season, atmospheric background and light that match the season", true],
+  [/\b(bags?|handbags?|purses?|totes?|jewel(le)?ry|necklaces?|earrings?|rings?|bracelets?|watches|belts?|scarf|scarves|sunglasses|hats?|shoes|heels|boots|sneakers|accessories|accessory)\b/i, "Accessories", "premium close-up product photography, beautiful arrangement, refined detail and material texture, the accessory is the clear hero"],
+  [/\b(hair|hairstyles?|haircuts?|braids?|braided|buns?|ponytails?|curls|curly hair|bob|updos?)\b/i, "Hair", "the hairstyle clearly visible from an attractive angle, realistic hair texture and shine, simple background that doesn't compete"],
+  [/\b(beauty|makeup|make-up|skincare|lipsticks?|nails?|nail art|eyeshadow|serums?)\b/i, "Beauty", "detailed beauty photography, sophisticated colour palette, natural skin texture, the product or look clearly visible"],
+  [CLOTHING, "Fashion & clothing", "beautiful outfit styling, editorial model, sophisticated fashion composition, every garment realistic and well fitted"],
 ];
 
 export function categoryDirection(topic: string): { category: string; look: string } | null {
-  const hit = CATEGORY_RULES.find(([re]) => re.test(topic));
+  const hit = CATEGORY_RULES.find(([re, , , needsClothing]) => re.test(topic) && (!needsClothing || CLOTHING.test(topic)));
   return hit ? { category: hit[1], look: hit[2] } : null;
 }
 
-/** True when the topic is fashion, hair or beauty (where the full editorial art direction applies). */
+/** True when the topic is clearly fashion, hair or beauty (where the full editorial art direction applies). */
 export function isFashionTopic(topic: string): boolean {
-  return Boolean(categoryDirection(topic));
+  return CLOTHING.test(topic) || FASHION_WORDS.test(topic);
 }
 
 export interface ArtDirectionInput {
@@ -87,10 +106,11 @@ export interface ArtDirectionInput {
 
 /** The art-direction lines added to the image prompt. */
 export function artDirectionLines(i: ArtDirectionInput): string[] {
-  const cat = categoryDirection(i.topic);
-  const fashion = i.fashion || Boolean(cat);
+  const fashion = i.fashion || isFashionTopic(i.topic);
+  // Category direction only for fashion topics, so a recipe never gets "Accessories" or "Seasonal outfits".
+  const cat = fashion ? categoryDirection(i.topic) : null;
   const lines = [
-    `Creative direction: ${DIRECTION_LOOK[i.direction]}.`,
+    `Creative direction: ${(fashion ? DIRECTION_LOOK : DIRECTION_LOOK_GENERAL)[i.direction]}.`,
     cat ? `Category art direction (${cat.category}): ${cat.look}.` : "",
     fashion
       ? "Signature aesthetic: premium fashion editorial for a luxury magazine campaign. Colours chosen for the subject and season (warm ivory, cream, champagne, beige and taupe, or rich chocolate, burgundy and black where they suit), natural daylight, soft architectural shadows, beautiful fabric texture, balanced negative space."

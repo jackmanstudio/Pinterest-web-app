@@ -112,7 +112,7 @@ export function PublishingDefaults({ kind }: { kind: string }) {
               <option key={k} value={k}>{v}</option>
             ))}
           </select>
-          <span className="text-xs font-normal text-zinc-500">Only 2:3 is made for now, the shape that shows best in the feed.</span>
+          <span className="text-xs font-normal text-zinc-500">Pins are 2:3 (1000 × 1500) unless you pick another size in Brand & categories → Pin design.</span>
         </label>
         <label className={label}>
           Default title style

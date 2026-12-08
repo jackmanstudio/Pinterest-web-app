@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 import sharp from "sharp";
 import { buildImageRequest, shapeWords } from "@/lib/ai/image/prompt";
-import { categoryDirection, DIRECTIONS, DIRECTION_LABELS, directionFor } from "@/lib/ai/image/direction";
+import { categoryDirection, DIRECTIONS, DIRECTION_LABELS, directionFor, isFashionTopic } from "@/lib/ai/image/direction";
 import { nativeSize } from "@/lib/ai/image/types";
 import { _parseVision } from "@/lib/ai/image/vision";
 import { visualQuality } from "@/lib/brand/quality";
@@ -41,6 +41,22 @@ describe("category and editorial art direction", () => {
     expect(categoryDirection("easy braid hairstyles")?.category).toBe("Hair");
     expect(categoryDirection("gold jewelry layering")?.category).toBe("Accessories");
     expect(categoryDirection("monstera plant care")).toBeNull();
+    expect(categoryDirection("fall outfits for women")?.category).toBe("Seasonal outfits");
+  });
+
+  it("doesn't treat recipes, decor or DIY as fashion (word boundaries, seasonal needs clothing)", () => {
+    for (const t of ["crispy onion rings", "summer salad recipes", "home office decor ideas", "spring cleaning checklist", "what to bring on a trip", "top 10 cookie recipes", "tea bags storage hacks"]) {
+      expect(isFashionTopic(t)).toBe(false);
+      const p = buildImageRequest({ title: t, scene: "a scene", kind: "macro", keyword: t, angle: ANGLES[3] }).prompt;
+      expect(p).not.toMatch(/model|outfit|garment|Category art direction/i);
+    }
+    expect(isFashionTopic("gold jewelry layering")).toBe(true);
+    expect(isFashionTopic("easy braid hairstyles")).toBe(true);
+  });
+
+  it("a fashion account gets the fashion direction for every topic", () => {
+    const p = buildImageRequest({ title: "Weekend Brunch Ideas", scene: "brunch", kind: "fashion", angle: ANGLES[0] }).prompt;
+    expect(p).toMatch(/premium fashion editorial/);
   });
 
   it("adds the editorial direction, category and fashion avoid list to the prompt", () => {
@@ -96,12 +112,17 @@ describe("custom pin size", () => {
     expect(sizeProblem(1500, 1000)).toMatch(/Too wide/);
     expect(sizeProblem(1000, 3000)).toMatch(/Too tall/);
     expect(sizeProblem(1000, 1500)).toBeNull();
+    expect(sizeProblem(1000, 2100)).toBeNull();
+    expect(sizeProblem(1000, 2200)).toMatch(/Too tall/);
     expect(pinSize(readTemplate({ size: "custom", width: 2000, height: 600 }))).toEqual({ width: 1000, height: 1500 });
     expect(readTemplate({ size: "huge" }).size).toBe("2:3");
   });
 
   it("asks the image model for the pin's shape at native HD", () => {
     expect(nativeSize({ width: 1000, height: 1500 })).toEqual({ width: 1024, height: 1536 });
+    // Bigger custom pins ask for their own pixels (no enlarging), within the model's max side.
+    expect(nativeSize({ width: 1200, height: 1800 })).toEqual({ width: 1200, height: 1808 });
+    expect(nativeSize({ width: 2000, height: 3000 })).toEqual({ width: 1280, height: 1920 });
     for (const s of [{ width: 1000, height: 2100 }, { width: 1000, height: 1000 }, { width: 1080, height: 1920 }, { width: 1000, height: 1250 }]) {
       const n = nativeSize(s);
       expect(n.width % 16).toBe(0);
@@ -127,6 +148,23 @@ describe("custom pin size", () => {
     const tall = await composePin({ base: new Uint8Array(img), title: "Chic Fall Outfits", template: readTemplate({}), size: { width: 1000, height: 2100 } });
     const m2 = await sharp(Buffer.from(tall.bytes)).metadata();
     expect([m2.width, m2.height]).toEqual([1000, 2100]);
+  });
+});
+
+describe("demo placeholder fills any pin size", () => {
+  it("has no black bars on square or long pins", async () => {
+    const { DemoImageProvider } = await import("@/lib/ai/image/demo");
+    for (const size of [{ width: 1000, height: 1000 }, { width: 1000, height: 2100 }]) {
+      const raw = await new DemoImageProvider().generate("a camel coat outfit on a city street", size);
+      const art = { template: readTemplate({ size: size.height === 1000 ? "1:1" : "1:2.1", text_mode: "no_text" }), logo: null };
+      const out = await brandPinImage(raw, "Chic Fall Outfits", art, { demo: true });
+      const { data, info } = await sharp(Buffer.from(out.bytes)).raw().toBuffer({ resolveWithObject: true });
+      for (const [x, y] of [[2, 2], [info.width - 3, 2], [2, info.height - 3], [info.width - 3, info.height - 3]]) {
+        const i = (y * info.width + x) * info.channels;
+        expect(data[i] + data[i + 1] + data[i + 2]).toBeGreaterThan(60);
+      }
+      expect(info.height / info.width).toBeCloseTo(size.height / size.width, 1);
+    }
   });
 });
 

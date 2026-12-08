@@ -51,7 +51,7 @@ export function DraftImage({ kind, store, draft, promptDirty, onUpdated }: Props
       <div className="relative aspect-[2/3] w-full overflow-hidden rounded-xl bg-gradient-to-br from-white/[0.08] to-white/[0.02] ring-1 ring-white/10">
         {url ? (
           // eslint-disable-next-line @next/next/no-img-element -- signed/data URLs, not optimisable
-          <img src={url} alt={draft.alt_text} loading="lazy" decoding="async" className="h-full w-full object-cover" />
+          <img src={url} alt={draft.alt_text} loading="lazy" decoding="async" className="h-full w-full object-contain" />
         ) : (
           <p className="absolute inset-0 grid place-items-center px-3 text-center text-sm text-white/50">
             {status === "pending" ? "Image is being made…" : status === "failed" ? "Image failed. Press Retry image." : "No image yet"}

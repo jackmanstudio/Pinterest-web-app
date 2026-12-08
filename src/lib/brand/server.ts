@@ -235,6 +235,8 @@ export async function makeAiPinImage(input: {
 }): Promise<{ image: PinImage; attempts: number; brief: CreativeBrief | null }> {
   const briefs: CreativeBrief[] = [];
   const size = pinSize(input.art.template);
+  // Direction of the image being made now (attempts run one after another), for the vision check.
+  let currentDirection: string | undefined;
   const request = (attempt: number, fixes: string[]) => {
     const r = buildImageRequest({
       title: input.title, scene: input.scene, kind: input.kind, overlay: drawnStyle(input.art.template), angle: input.angle, palette: input.art.template.palette,
@@ -242,6 +244,7 @@ export async function makeAiPinImage(input: {
       textMode: input.art.template.text_mode, size,
     });
     briefs[attempt] = r.brief;
+    currentDirection = r.brief.direction;
     return r.prompt;
   };
   const start = input.startVariant ?? 0;
@@ -254,7 +257,7 @@ export async function makeAiPinImage(input: {
     {
       angle: input.angle, others: input.looks?.hashes, minimalText: briefs[start]?.textOverlay === "minimal", deadline: input.deadline, beforeRetry: input.beforeRetry, maxAttempts: input.maxAttempts,
       review: vision
-        ? (img) => vision.review({ bytes: img.bytes, title: input.title, keyword: input.keyword, description: input.description, brandName: input.art.brandName, direction: briefs[start]?.direction })
+        ? (img) => vision.review({ bytes: img.bytes, title: input.title, keyword: input.keyword, description: input.description, brandName: input.art.brandName, direction: currentDirection })
         : undefined,
     },
   );

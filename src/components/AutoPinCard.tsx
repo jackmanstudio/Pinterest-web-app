@@ -8,7 +8,7 @@ import { CopyButton, pinAsText } from "./CopyButton";
 import { downloadImage } from "@/lib/client/download";
 import type { DesignReport } from "@/lib/brand/check";
 import { toHashtag } from "@/lib/drafts/hashtag";
-import { overlaySvg, readTemplate } from "@/lib/brand/template";
+import { overlaySvg, pinSize, readTemplate } from "@/lib/brand/template";
 
 interface Props {
   store: Store;
@@ -31,7 +31,9 @@ function PendingPin({ draft, template, startedAt }: { draft: PinDraft; template?
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, []);
-  const svg = overlaySvg({ width: 400, height: 600, title: draft.title, template: readTemplate(template), angle: draft.angle, tone: { top: 0.35, middle: 0.35, bottom: 0.35 } });
+  const tpl = readTemplate(template);
+  const size = pinSize(tpl);
+  const svg = overlaySvg({ width: 400, height: Math.round((400 * size.height) / size.width), title: draft.title, template: tpl, angle: draft.angle, tone: { top: 0.35, middle: 0.35, bottom: 0.35 } });
   const secs = startedAt ? Math.max(0, Math.round((now - startedAt) / 1000)) : null;
   return (
     <div className="relative h-full w-full overflow-hidden">
@@ -62,7 +64,7 @@ export function AutoPinCard({ store, draft, error, disabled, onRetry, design, te
       <div className="relative aspect-[2/3] bg-zinc-100">
         {shown ? (
           // eslint-disable-next-line @next/next/no-img-element -- signed/data URLs, not optimisable
-          <img src={shown} alt={draft.alt_text} className="h-full w-full object-cover" />
+          <img src={shown} alt={draft.alt_text} className="h-full w-full object-contain" />
         ) : error || shownImageStatus(draft) === "failed" ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 p-3 text-center text-xs text-red-700">
             <span role="alert">{error ?? "Image failed"}</span>

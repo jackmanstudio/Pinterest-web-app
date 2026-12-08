@@ -2,7 +2,7 @@ import "server-only";
 import sharp from "sharp";
 import { z } from "zod";
 import { LIMITS } from "@/lib/drafts/validation";
-import { categoryDirection, DIRECTOR_CHECKLIST } from "./direction";
+import { categoryDirection, DIRECTOR_CHECKLIST, isFashionTopic } from "./direction";
 
 /**
  * Looks at a generated photo with a vision model and answers what code can't measure:
@@ -54,12 +54,13 @@ artifacts: list real visible defects only (distorted or extra fingers, warped fa
 text_in_image: true if the photo contains any letters, words, numbers or fake writing.
 seen: one short sentence of what the picture shows.
 alt_text: 1-2 plain sentences (80-250 characters) describing what is visible (main subject, objects, colours, setting, layout) for someone who can't see it. Use the main keyword once only if it truly describes the picture. Don't start with "image of" or "photo of", don't copy the title, no marketing words.
-editorial (0-10): judge it as an experienced luxury fashion creative director with this checklist: ${DIRECTOR_CHECKLIST.join(" ")} 9-10 = premium magazine-campaign quality on every point; 6-8 = good but ordinary or slightly stock-like; 0-5 = generic, artificial-looking, unrealistic garments or anatomy, or off-category.
+editorial (0-10): judge it as an experienced luxury editorial creative director with this checklist: ${DIRECTOR_CHECKLIST.join(" ")} 9-10 = premium magazine-campaign quality on every point; 6-8 = good but ordinary or slightly stock-like; 0-5 = generic, artificial-looking, unrealistic garments, objects or anatomy, or off-category.
 director_note: one short sentence on the single change that would make it more premium (empty if none).
 Reply with JSON only: {"relevance":n,"composition":n,"subject_clear":bool,"artifacts":[],"text_in_image":bool,"seen":"","alt_text":"","editorial":n,"director_note":""}`;
 
 function userText(i: VisionInput): string {
-  const cat = categoryDirection(`${i.keyword ?? ""} ${i.title}`);
+  const topic = `${i.keyword ?? ""} ${i.title}`;
+  const cat = isFashionTopic(topic) ? categoryDirection(topic) : null;
   return [
     `Pin title: ${i.title}`,
     i.keyword && `Main keyword: ${i.keyword}`,

@@ -51,8 +51,8 @@ export const PIN_SIZES = {
 } as const;
 export type PinSizeKey = keyof typeof PIN_SIZES;
 export const PIN_SIZE_KEYS = Object.keys(PIN_SIZES) as [PinSizeKey, ...PinSizeKey[]];
-/** Custom size limits: wide enough for HD, and from square up to 1:2.5 tall (or a slightly wide 5:4). */
-export const SIZE_LIMITS = { min: 600, maxWidth: 2000, maxHeight: 3000, minRatio: 0.8, maxRatio: 2.5 } as const;
+/** Custom size limits: wide enough for HD, from a slightly wide 5:4 up to 1:2.1 tall (taller pins get cut off in the feed). */
+export const SIZE_LIMITS = { min: 600, maxWidth: 2000, maxHeight: 3000, minRatio: 0.8, maxRatio: 2.1 } as const;
 
 /** Why a custom size is not allowed, or null when it's fine. */
 export function sizeProblem(width: number, height: number): string | null {
@@ -62,7 +62,7 @@ export function sizeProblem(width: number, height: number): string | null {
   if (height > SIZE_LIMITS.maxHeight) return `Height can be at most ${SIZE_LIMITS.maxHeight} px.`;
   const r = height / width;
   if (r < SIZE_LIMITS.minRatio) return "Too wide: pins should be portrait or square (height at least 0.8 × width).";
-  if (r > SIZE_LIMITS.maxRatio) return "Too tall: Pinterest crops pins taller than about 1:2.5.";
+  if (r > SIZE_LIMITS.maxRatio) return "Too tall: Pinterest cuts off pins taller than 1:2.1 (for example 1000 × 2100).";
   return null;
 }
 
