@@ -93,6 +93,15 @@ export function isFashionTopic(topic: string): boolean {
   return CLOTHING.test(topic) || FASHION_WORDS.test(topic);
 }
 
+/** Topics that are clearly not about clothes: a fashion account's soup recipe must show soup, not a model. */
+const OTHER_TOPIC = /\b(recipes?|soups?|salads?|dinners?|lunch|breakfast|desserts?|cakes?|cookies|baking|meals?|snacks?|drinks?|cocktails?|coffee|food|living rooms?|bedrooms?|kitchens?|bathrooms?|interiors?|home decor|decor|furniture|plants?|gardens?|garden(ing)?|flowers?|travel|trips?|destinations?|hotels?|itinerary|budget|finance|investing|business|marketing|workouts?|fitness|yoga|gym|diy|crafts?|crochet|nursery|kids|toddlers?|baby)\b/i;
+
+/** Fashion art direction applies when the topic is fashion, or a fashion account's topic isn't clearly something else. */
+export function wantsFashionDirection(topic: string, fashionAccount: boolean): boolean {
+  if (isFashionTopic(topic)) return true;
+  return fashionAccount && !OTHER_TOPIC.test(topic);
+}
+
 export interface ArtDirectionInput {
   topic: string;
   direction: CreativeDirection;
@@ -106,18 +115,17 @@ export interface ArtDirectionInput {
 
 /** The art-direction lines added to the image prompt. */
 export function artDirectionLines(i: ArtDirectionInput): string[] {
-  const fashion = i.fashion || isFashionTopic(i.topic);
+  const fashion = wantsFashionDirection(i.topic, i.fashion);
   // Category direction only for fashion topics, so a recipe never gets "Accessories" or "Seasonal outfits".
   const cat = fashion ? categoryDirection(i.topic) : null;
+  // Kept short on purpose: small image models (FLUX klein) read about 500 tokens, and every extra
+  // style sentence pulls the picture away from the title's subject.
   const lines = [
     `Creative direction: ${(fashion ? DIRECTION_LOOK : DIRECTION_LOOK_GENERAL)[i.direction]}.`,
     cat ? `Category art direction (${cat.category}): ${cat.look}.` : "",
     fashion
-      ? "Signature aesthetic: premium fashion editorial for a luxury magazine campaign. Colours chosen for the subject and season (warm ivory, cream, champagne, beige and taupe, or rich chocolate, burgundy and black where they suit), natural daylight, soft architectural shadows, beautiful fabric texture, balanced negative space."
-      : "Signature aesthetic: premium editorial art direction, colours chosen for the subject, natural light, refined detail, balanced negative space.",
-    fashion
-      ? "Photography: a professionally commissioned fashion editorial photograph. Natural pose and body language, realistic outfit styling and garment construction, true clothing silhouette and fabric movement, natural skin texture, deliberate camera perspective and lighting direction, depth in the background."
-      : "",
+      ? "Signature aesthetic: premium fashion editorial, realistic model with a natural pose, true garment silhouette and fabric texture, natural skin, colours chosen for the subject and season."
+      : "Signature aesthetic: premium editorial art direction, colours chosen for the subject, natural light, refined detail.",
     i.textMode === "no_text"
       ? `The ${i.shape} photograph is the whole pin: a complete, finished image that uses the full frame, with no space left for text.`
       : "",

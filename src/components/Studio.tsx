@@ -21,6 +21,7 @@ import { pageContext, type PageInfo } from "@/lib/tools/pageExtract";
 import { PIN_STYLES, PIN_STYLE_KEYS, type PinStyle } from "@/lib/drafts/angles";
 import { WorkspaceError } from "./WorkspaceError";
 import { PinExport } from "./PinExport";
+import { readTemplate, type TextMode } from "@/lib/brand/template";
 
 /** "" → null (no link); a valid http(s) URL → itself; anything else → false. */
 function normalizeLink(raw: string): string | null | false {
@@ -75,6 +76,19 @@ export function Studio({ kind }: { kind: WorkspaceKind }) {
   const [saveCustom, setSaveCustom] = useState(true);
   const [language, setLanguage] = useState("");
   const [brand, setBrand] = useState<BrandSettings | null>(null);
+  const textMode: TextMode = readTemplate(brand?.pin_template).text_mode;
+  /** Saved on the account's Pin design, so every image (and Retry / Improve) uses it. */
+  async function setTextMode(mode: TextMode) {
+    if (!store || !workspace || !brand) return;
+    const next = { ...brand, pin_template: { ...readTemplate(brand.pin_template), text_mode: mode } };
+    setBrand(next);
+    try {
+      await store.saveBrand(workspace.id, next);
+    } catch (e) {
+      setBrand(brand);
+      setError({ message: (e as Error).message, retryable: false });
+    }
+  }
   const [count, setCount] = useState(3);
   const [customCount, setCustomCount] = useState(false);
   const [busy, setBusy] = useState<"idle" | "generating" | "saving" | "auto">("idle");
@@ -481,6 +495,14 @@ export function Studio({ kind }: { kind: WorkspaceKind }) {
                 ))}
               </GlassSelect>
             )}
+          </OptRow>
+          <OptRow label="Text on the pin" hint={textMode === "no_text" ? "Clean full-frame photo, no headline on the image. The title stays in the pin's title and description." : "The headline is written on the image."}>
+            <Seg
+              label="Text on the pin"
+              options={[{ value: "text", label: "With text" }, { value: "no_text", label: "Without text" }]}
+              value={textMode}
+              onChange={(v) => setTextMode(v as TextMode)}
+            />
           </OptRow>
           <OptRow label="Pin type" htmlFor="pin-style" hint={PIN_STYLES[style].hint}>
             <GlassSelect id="pin-style" value={style} onChange={(v) => setStyle(v as PinStyle)} className="w-full sm:w-64">

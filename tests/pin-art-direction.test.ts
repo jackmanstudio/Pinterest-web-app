@@ -83,7 +83,7 @@ describe("text or no text", () => {
     expect(svg).not.toMatch(/<text/);
     const p = buildImageRequest({ ...base, angle: ANGLES[0], textMode: "no_text", overlay: "none" }).prompt;
     expect(p).toMatch(/is the whole pin/);
-    expect(p).toMatch(/Use the full frame/);
+    expect(p).toMatch(/uses the full frame/);
     expect(p).not.toMatch(/headline will/);
   });
 
@@ -136,7 +136,7 @@ describe("custom pin size", () => {
     expect(shapeWords({ width: 1000, height: 1500 })).toBe("Vertical 2:3 portrait");
     expect(shapeWords({ width: 1000, height: 1000 })).toBe("Square 1:1");
     expect(shapeLabel({ width: 1000, height: 2100 })).toBe("1:2.1 portrait");
-    expect(buildImageRequest({ ...base, size: { width: 1000, height: 1000 } }).prompt).toMatch(/^.*\nSquare 1:1 photo/);
+    expect(buildImageRequest({ ...base, size: { width: 1000, height: 1000 } }).prompt).toMatch(/^Square 1:1 photo/);
   });
 
   it("composes the final pin at the chosen size", async () => {
@@ -190,5 +190,26 @@ describe("creative director quality check", () => {
     const base = { relevance: 8, composition: 7, subject_clear: true, artifacts: [], text_in_image: false, seen: "x", alt_text: "y" };
     expect(_parseVision(JSON.stringify(base))?.editorial).toBeUndefined();
     expect(_parseVision(JSON.stringify({ ...base, editorial: "8", director_note: "More negative space." }))).toMatchObject({ editorial: 8, director_note: "More negative space." });
+  });
+});
+
+describe("image matches the title", () => {
+  it("puts the title subject first and keeps the prompt short", () => {
+    const p = buildImageRequest({ title: "10 Cozy Fall Outfits With Trench Coats", scene: "a woman in a beige trench coat", kind: "fashion", keyword: "fall outfits", textMode: "no_text" }).prompt;
+    expect(p.split("\n")[0]).toMatch(/cozy fall outfits with trench coats/);
+    expect(p).toMatch(/Main subject, shown clearly and literally/);
+    expect(p.split(/\s+/).length).toBeLessThan(380);
+  });
+
+  it("never turns a cozy outfit into an interior or a macro shot", () => {
+    for (let v = 0; v < 6; v++) {
+      const r = buildImageRequest({ title: "Cozy Fall Outfits for Women", scene: "a woman in a knit sweater", kind: "fashion", variant: v });
+      expect(r.prompt).not.toMatch(/Scandinavian minimalist interior|macro-style|overhead top-down|tight close-up/);
+    }
+  });
+
+  it("a recipe in a fashion account shows the food, not a model", () => {
+    const p = buildImageRequest({ title: "Easy Pumpkin Soup Recipe", scene: "a bowl of pumpkin soup", kind: "fashion" }).prompt;
+    expect(p).not.toMatch(/fashion editorial|realistic model|outfit/i);
   });
 });
