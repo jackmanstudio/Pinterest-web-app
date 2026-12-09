@@ -11,27 +11,27 @@
     "typecheck": "next typegen && tsc --noEmit"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.14.0",
+    "@anthropic-ai/sdk": "^1.17.0",
     "@resvg/resvg-js": "^2.6.2",
     "@supabase/ssr": "^0.12.7",
-    "@supabase/supabase-js": "^2.119.2",
-    "next": "16.4.6",
+    "@supabase/supabase-js": "^2.120.0",
+    "next": "16.5.0",
     "pdf-lib": "^1.17.1",
-    "react": "19.3.0",
-    "react-dom": "19.3.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "server-only": "^0.0.1",
     "sharp": "^0.35.5",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@tailwindcss/turbopack": "4.3.3",
+    "@tailwindcss/turbopack": "4.3.5",
     "@types/node": "^22.20.6",
     "@types/react": "^19",
     "@types/react-dom": "^19",
-    "eslint": "^10.15.0",
-    "eslint-config-next": "16.4.6",
-    "tailwindcss": "4.3.3",
+    "eslint": "^10.16.0",
+    "eslint-config-next": "16.5.0",
+    "tailwindcss": "4.3.5",
     "typescript": "^5",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   }
 }
