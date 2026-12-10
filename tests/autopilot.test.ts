@@ -95,7 +95,9 @@ describe("Cloudflare image adapter", () => {
     expect(form.get("width")).toBe("1024");
     expect(form.get("height")).toBe("1536");
     expect(String(form.get("prompt"))).toContain("macro chart");
-    expect(img).toMatchObject({ contentType: "image/png", extension: "png", est_cost_usd: 0 });
+    expect(img).toMatchObject({ contentType: "image/png", extension: "png", });
+    // Workers Paid list price of a 1024×1536 image (6 tiles) plus its quality check.
+    expect(img.est_cost_usd).toBeCloseTo((6 * 26.05 + 60) * 0.000011, 8);
   });
   it("explains the daily free limit", async () => {
     const p = new CloudflareImageProvider({ accountId: "a", apiToken: "t", fetchImpl: (async () => json(429, { success: false, errors: [{ message: "neurons exhausted" }] })) as unknown as typeof fetch });

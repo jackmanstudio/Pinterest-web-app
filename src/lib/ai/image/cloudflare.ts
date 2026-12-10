@@ -1,4 +1,5 @@
 import { ProviderError } from "@/lib/ai/text/types";
+import { NEURONS_PER_IMAGE_TILE, USD_PER_NEURON, VISION_NEURONS } from "@/lib/usage/neurons";
 import { nativeSize, type GeneratedImage, type ImageProvider } from "./types";
 
 /** Cloudflare's free daily allowance is spent (not any other "limit", e.g. a token limit). */
@@ -21,6 +22,12 @@ export const cloudflareTiles = (s: { width: number; height: number }) => Math.ce
  * (9 tiles), a square at 1024×1024 (4 instead of 9). Shapes that can't save without upscaling
  * (16:9, 9:16) keep their full size.
  */
+/**
+ * Workers Paid list price of one image at this size plus its vision quality check, so the app's
+ * monthly budget (AI_MONTHLY_BUDGET_USD) also caps Cloudflare spend. Counts the free part too, so it errs high.
+ */
+export const cloudflareImageCostUsd = (s: { width: number; height: number }) => (cloudflareTiles(s) * NEURONS_PER_IMAGE_TILE + VISION_NEURONS) * USD_PER_NEURON;
+
 export function cloudflareSize(pin: { width: number; height: number }, max = 1920): { width: number; height: number } {
   const native = nativeSize(pin, max);
   const ratio = pin.height / pin.width;
@@ -65,11 +72,11 @@ export class CloudflareImageProvider implements ImageProvider {
   readonly source = "ai" as const;
   readonly name: string;
   private readonly model: string;
-  private readonly cost: number;
+  private readonly cost: number | undefined;
 
   constructor(private readonly opts: Options) {
     this.model = opts.model || "@cf/black-forest-labs/flux-2-klein-4b";
-    this.cost = opts.costPerImage ?? 0;
+    this.cost = opts.costPerImage;
     this.name = `Cloudflare ${this.model.replace(/^@cf\/[^/]+\//, "")}`;
   }
 
@@ -103,6 +110,6 @@ export class CloudflareImageProvider implements ImageProvider {
     const b64 = body?.result?.image;
     if (!b64) throw new ProviderError("Image provider returned no image", 502, true);
     const bytes = new Uint8Array(Buffer.from(b64, "base64"));
-    return { bytes, ...sniff(bytes), source: "ai", provider: this.name, model: this.model, est_cost_usd: this.cost };
+    return { bytes, ...sniff(bytes), source: "ai", provider: this.name, model: this.model, est_cost_usd: this.cost ?? cloudflareImageCostUsd(native) };
   }
 }

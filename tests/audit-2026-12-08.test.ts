@@ -118,3 +118,29 @@ describe("more pins from Cloudflare's free daily allowance", () => {
     expect(hit.pinsLeft).toBe(0);
   });
 });
+
+import { cloudflareImageCostUsd } from "@/lib/ai/image/cloudflare";
+import { USD_PER_NEURON } from "@/lib/usage/neurons";
+
+describe("Cloudflare Workers Paid", () => {
+  const now = new Date("2026-12-10T12:00:00Z");
+  const img = (cost: number) =>
+    ({ workspace_id: "w", kind: "image", provider: "Cloudflare flux-2-klein-4b", model: "@cf/black-forest-labs/flux-2-klein-4b", source: "ai", input_tokens: 0, output_tokens: 0, images: 1, est_cost_usd: cost, status: "ok", error: null, created_at: "2026-12-10T09:00:00Z" }) as never;
+
+  it("prices each image by its billed tiles plus the quality check", () => {
+    expect(cloudflareImageCostUsd({ width: 1024, height: 1280 })).toBeCloseTo((6 * 26.05 + 60) * USD_PER_NEURON, 8);
+    expect(cloudflareImageCostUsd({ width: 1024, height: 1024 })).toBeLessThan(cloudflareImageCostUsd({ width: 1088, height: 1920 }));
+  });
+
+  it("switches to paid mode once the free 10,000 neurons are passed without a limit error", () => {
+    const perImage = cloudflareImageCostUsd({ width: 1024, height: 1280 });
+    const t = freeAllowanceToday(Array.from({ length: 60 }, () => img(perImage)), now);
+    expect(t.paid).toBe(true);
+    expect(t.pinsToday).toBe(60);
+    expect(t.total).toBeGreaterThan(10_000);
+    expect(t.extraUsd).toBeCloseTo((t.total - 10_000) * USD_PER_NEURON, 6);
+    const few = freeAllowanceToday([img(perImage)], now);
+    expect(few.paid).toBe(false);
+    expect(few.extraUsd).toBe(0);
+  });
+});
