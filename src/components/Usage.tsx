@@ -32,7 +32,10 @@ interface UsageData {
   budget_usd: number;
   spent_usd: number;
   recent: UsageEntry[];
-  free_today?: { used: number; limit: number; pinsLeft: number; perPin: number; limitHit: boolean; resetsAt: string; active: boolean };
+  free_today?: {
+    used: number; total?: number; limit: number; pinsLeft: number; perPin: number; limitHit: boolean; resetsAt: string; active: boolean;
+    paid?: boolean; extraUsd?: number; pinsToday?: number; usdPerPin?: number;
+  };
 }
 
 export function Usage({ kind }: { kind: WorkspaceKind }) {
@@ -87,7 +90,24 @@ export function Usage({ kind }: { kind: WorkspaceKind }) {
         )}
       </section>
 
-      {data.free_today?.active && (
+      {data.free_today?.active && data.free_today.paid && (
+        <section className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm" aria-label="Cloudflare AI today">
+          <h2 className="text-[15px] font-semibold">Cloudflare AI today · paid plan</h2>
+          <p className="mt-2 text-2xl font-bold tabular-nums">
+            About ${(data.free_today.extraUsd ?? 0).toFixed(2)} extra today{" "}
+            <span className="text-base font-normal text-zinc-500">
+              · {data.free_today.pinsToday ?? 0} images · ~{(data.free_today.total ?? data.free_today.used).toLocaleString()} neurons (10,000 free)
+            </span>
+          </p>
+          <p className="mt-2 text-sm text-zinc-600">
+            The free 10,000 neurons are used up and pins keep coming on Workers Paid, at about ${(data.free_today.usdPerPin ?? 0).toFixed(4)} a pin
+            ($0.011 per 1,000 neurons). Cloudflare has no spending cap, so the monthly AI budget above stops new pins at its limit. An estimate;
+            Cloudflare&apos;s dashboard has the exact bill.
+          </p>
+        </section>
+      )}
+
+      {data.free_today?.active && !data.free_today.paid && (
         <section className="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm" aria-label="Free Cloudflare AI today">
           <h2 className="text-[15px] font-semibold">Free Cloudflare AI today</h2>
           <p className="mt-2 text-2xl font-bold tabular-nums">
@@ -101,7 +121,9 @@ export function Usage({ kind }: { kind: WorkspaceKind }) {
           </div>
           <p className="mt-2 text-sm text-zinc-600">
             Each pin uses about {data.free_today.perPin} of the 10,000 free daily neurons (text, image and its quality check). It resets at{" "}
-            {new Date(data.free_today.resetsAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })} your time (midnight UTC). An estimate; Cloudflare&apos;s dashboard has the exact count.
+            {new Date(data.free_today.resetsAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })} your time (midnight UTC). On Cloudflare&apos;s
+            Workers Paid plan ($5 a month) pins keep coming after that, at about ${(data.free_today.usdPerPin ?? 0).toFixed(4)} each. An estimate; Cloudflare&apos;s
+            dashboard has the exact count.
           </p>
         </section>
       )}
